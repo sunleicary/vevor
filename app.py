@@ -238,12 +238,7 @@ if page == "业务主键质量检查":
     if not is_admin(user):
         st.error("仅管理员可查看数据质量检查。")
         st.stop()
-    if page == "国际物流服务商KPI数据导入":
-    from kpi_import_page import show_monthly_supplier_import
-    show_monthly_supplier_import(None, user, import_only=True)
-    st.stop()
-
-if not is_neon() and not os.path.exists(DB):
+    if not is_neon() and not os.path.exists(DB):
         st.info("尚无业务数据。")
         st.stop()
     raw = read_db("neon" if is_neon() else os.path.getmtime(DB))
@@ -299,6 +294,11 @@ if page == "数据管理":
             st.error(f"导入失败，原有数据库未被替换：{exc}")
         finally:
             os.unlink(path)
+    st.stop()
+
+if page == "国际物流服务商KPI数据导入":
+    from kpi_import_page import show_monthly_supplier_import
+    show_monthly_supplier_import(None, user, import_only=True)
     st.stop()
 
 if not is_neon() and not os.path.exists(DB):
