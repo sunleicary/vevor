@@ -93,62 +93,14 @@ def parse_workbook(payload, month):
 
 def show_monthly_supplier_entry(df, user):
     st.title("港后供应商 KPI 考核｜全球原始数据核对")
-    st.caption("仅展示五项供应商考核指标；如工作簿包含台账，导入时仍保留其原始数据。送仓时效排除排柜单号为空的记录。")
+    st.caption("原始文件由系统管理统一导入；本页面仅负责五项业务考核，送仓时效统计排除排柜单号为空的记录。")
     try:
         with connect() as conn:
-            batches = read_sql("SELECT * FROM kpi_batches_v2 ORDER BY month DESC", conn)
+            from kpi_archive import batches as archive_batches
+            batches = archive_batches(conn)
     except Exception as exc:
         st.error(f"无法读取数据库：{exc}")
         return
-    if user.get("role") == "管理员":
-        with st.expander("统一导入 KPI 文件", expanded=batches.empty):
-            uploaded = st.file_uploader("上传完整 KPI 工作簿", type=["xlsx"], key="kpi_global_upload")
-            choices = [f"{y}-{m:02d}" for y in range(2024, 2036) for m in range(1,13)]
-            now = datetime.now()
-            default = f"{now.year}-{now.month:02d}"
-            month = st.selectbox("考核月份", choices,
-                                 index=choices.index(default) if default in choices else 0,
-                                 key="kpi_global_month")
-            if st.button("导入并保存全部原始记录", disabled=uploaded is None, type="primary"):
-                try:
-                    rows, counts = parse_workbook(uploaded.getvalue(), month)
-                    timestamp = datetime.now(timezone.utc).isoformat()
-                    with connect() as conn:
-                        conn.execute("DELETE FROM kpi_raw_rows_v2 WHERE month=?", (month,))
-                        conn.execute("DELETE FROM kpi_batches_v2 WHERE month=?", (month,))
-                        conn.executemany("""INSERT INTO kpi_raw_rows_v2
-                            (month,metric,source_row,payload,source_file,imported_at)
-                            VALUES (?,?,?,?,?,?)""",
-                            [(m,s,n,p,uploaded.name,timestamp) for m,s,n,p in rows])
-                        conn.execute("""INSERT INTO kpi_batches_v2
-                            (month,source_file,imported_at,row_count) VALUES (?,?,?,?)""",
-                            (month,uploaded.name,timestamp,len(rows)))
-                        if is_neon():
-                            # Keep the six materialized KPI tables consistent with the legacy raw table.
-                            for metric, table in KPI_TABLES.items():
-                                conn.execute(f"DELETE FROM {table} WHERE month=?", (month,))
-                            for metric, table in KPI_TABLES.items():
-                                subset = []
-                                for m, sheet, source_row, payload in rows:
-                                    if sheet != metric:
-                                        continue
-                                    data = json.loads(payload)
-                                    subset.append((m, source_row,
-                                                   str(data.get("排柜单号", "")).strip(),
-                                                   str(data.get("港后拖车行", "")).strip(),
-                                                   payload, uploaded.name, timestamp))
-                                conn.executemany(
-                                    f"""INSERT INTO {table}
-                                    (month,source_row,order_no,supplier,payload,source_file,imported_at)
-                                    VALUES (?,?,?,?,?::jsonb,?,?)""", subset)
-                        conn.commit()
-                    st.success(f"已保存 {len(rows):,} 条原始明细。")
-                    st.dataframe(pd.DataFrame([{"指标":k,"导入记录数":counts.get(k,0)} for k in SHEETS]),
-                                 hide_index=True,use_container_width=True)
-                    st.rerun()
-                except Exception as exc:
-                    st.error(f"导入失败，原有数据保持不变：{exc}")
-            st.caption("再次导入相同考核月份将覆盖该月原始记录；不会修改 Excel 中的原始考核结果。")
     if batches.empty:
         st.info("尚无已导入的全球 KPI 文件。")
         return
@@ -190,8 +142,8 @@ def show_monthly_supplier_entry(df, user):
             summary, warnings = neon_kpi.summary(conn, selected, supplier_value, region_value)
     else:
         with connect() as conn:
-            raw = read_sql("""SELECT metric,source_row,payload FROM kpi_raw_rows_v2
-                WHERE month=? AND metric!='台账' ORDER BY metric,source_row""",conn,params=(selected,))
+            from kpi_archive import business_rows
+            raw = business_rows(conn, selected, SHEETS)
         # Apply the same rule to records imported before this release.
         if not raw.empty:
             mask = raw["metric"].eq("送仓时效")

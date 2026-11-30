@@ -81,8 +81,9 @@ with st.sidebar:
     navigation = {
         "港后运营管理": [
             "全球国际物流运营总览", "港后运营工作台", "港口与铁路到站动态监控中心", "港口与铁路到站动态监控中心-加拿大", "货柜详细信息查询", "物流AI助理", "港后拖车商DO分配", "港后LFD智能预警管理",
-            "港后供应商产能与计划管理", "港后供应商绩效KPI管理",
+            "港后供应商产能与计划管理",
         ],
+        "国际物流KPI绩效管理": ["港后供应商绩效管理", "港前供应商绩效管理", "端到端国际物流时效分析"],
         "港后拖车行结算管理": [
             "拖车行合同管理", "拖车行异常费用管理", "账期与费用结算管理",
         ],
@@ -96,9 +97,9 @@ with st.sidebar:
     visible_domains = [domain for domain in navigation if any(item in allowed_modules for item in navigation[domain])]
     # Tree navigation: expand/collapse first-level groups and click child pages.
     icons = {
-        "港后运营管理": "01", "港后拖车行结算管理": "02",
-        "企业主数据管理": "03",
-        "系统管理": "04",
+        "港后运营管理": "01", "国际物流KPI绩效管理": "02", "港后拖车行结算管理": "03",
+        "企业主数据管理": "04",
+        "系统管理": "05",
     }
     available_modules = [item for group in visible_domains for item in navigation[group] if item in allowed_modules]
     if not available_modules:
@@ -130,7 +131,7 @@ with st.sidebar:
         "拖车行主数据管理": "港前港后拖车供应商管理",
         "港后LFD智能预警管理": "🧠 智能运营中心｜LFD预警与催办",
         "港后供应商产能与计划管理": "🧠 智能运营中心｜供应商绩效与产能",
-        "港后供应商绩效KPI管理": "港后供应商KPI考核",
+        "港后供应商绩效管理": "港后供应商KPI考核",
         "拖车行异常费用管理": "🧠 智能运营中心｜AI异常费用审核",
         "系统数据备份": "数据库备份中心",
         "业务数据导入管理": "数据管理",
@@ -166,6 +167,16 @@ planned_modules = {
 }
 if module not in allowed_modules:
     st.error("当前账号无权访问此模块。")
+    st.stop()
+
+if page in ("港前供应商绩效管理", "端到端国际物流时效分析"):
+    st.title(page)
+    st.info("功能建设中。将使用国际物流服务商KPI统一原始数据中心；考核规则尚待确认。")
+    st.stop()
+
+if page == "国际物流服务商KPI数据导入":
+    from kpi_import_page import show_monthly_supplier_import
+    show_monthly_supplier_import(None, user, import_only=True)
     st.stop()
 
 if page == "全球国家与业务区域管理":
@@ -294,11 +305,6 @@ if page == "数据管理":
             st.error(f"导入失败，原有数据库未被替换：{exc}")
         finally:
             os.unlink(path)
-    st.stop()
-
-if page == "国际物流服务商KPI数据导入":
-    from kpi_import_page import show_monthly_supplier_import
-    show_monthly_supplier_import(None, user, import_only=True)
     st.stop()
 
 if not is_neon() and not os.path.exists(DB):
