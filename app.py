@@ -90,7 +90,7 @@ with st.sidebar:
             "全球国家与业务区域管理", "全球港口与码头管理",
             "船司管理", "清关行管理", "海外仓主数据管理", "拖车行主数据管理",
         ],
-        "系统管理": ["角色管理", "用户管理", "系统数据备份", "业务数据导入管理", "数据库连接状态管理"],
+        "系统管理": ["角色管理", "用户管理", "系统数据备份", "业务数据导入管理", "国际物流服务商KPI数据导入", "数据库连接状态管理"],
     }
     allowed_modules = permitted_modules(user)
     visible_domains = [domain for domain in navigation if any(item in allowed_modules for item in navigation[domain])]
@@ -238,7 +238,12 @@ if page == "业务主键质量检查":
     if not is_admin(user):
         st.error("仅管理员可查看数据质量检查。")
         st.stop()
-    if not is_neon() and not os.path.exists(DB):
+    if page == "国际物流服务商KPI数据导入":
+    from kpi_import_page import show_monthly_supplier_import
+    show_monthly_supplier_import(None, user, import_only=True)
+    st.stop()
+
+if not is_neon() and not os.path.exists(DB):
         st.info("尚无业务数据。")
         st.stop()
     raw = read_db("neon" if is_neon() else os.path.getmtime(DB))
