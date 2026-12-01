@@ -80,9 +80,7 @@ def show_ai_fee_review(df):
     export(fees,"int_fee_csv","异常费用辅助审核.csv")
     st.warning("所有费用必须人工核对合同、事件与原始凭证；提示不代表批准或拒付。")
 
-def show_supplier_capacity(df):
-    st.title("📈 供应商绩效与产能管理")
-    st.caption("仅按港后拖车行统计。产能值由用户手工填写，不代表车队已确认。")
+def show_supplier_pickup_performance(df):
     x=vendors(df)
     if x.empty:
         st.info("暂无港后供应商数据。");return
@@ -103,11 +101,3 @@ def show_supplier_capacity(df):
     st.caption("及时率=有LFD且按时提柜数/已提柜数；缺失LFD的记录需补充。")
     st.dataframe(summary,hide_index=True,use_container_width=True)
     if not summary.empty:st.bar_chart(summary.set_index("港后拖车行")["分配柜量"])
-    st.markdown("#### 产能对比")
-    capacity=summary[["港后拖车行","分配柜量"]].copy()
-    capacity["承诺产能(柜)"]=0
-    edited=st.data_editor(capacity,hide_index=True,use_container_width=True,disabled=["港后拖车行","分配柜量"],key="int_capacity_editor")
-    edited["承诺产能(柜)"]=pd.to_numeric(edited["承诺产能(柜)"],errors="coerce").fillna(0).clip(lower=0)
-    edited["产能缺口(柜)"]=(edited["分配柜量"]-edited["承诺产能(柜)"]).clip(lower=0)
-    st.dataframe(edited,hide_index=True,use_container_width=True)
-    export(summary.merge(edited[["港后拖车行","承诺产能(柜)","产能缺口(柜)"]],on="港后拖车行"),"int_capacity_csv","供应商绩效产能.csv")
