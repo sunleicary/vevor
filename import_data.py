@@ -1,4 +1,6 @@
 import os
+from contextlib import closing
+import tempfile
 import sqlite3
 from db_backend import connect as db_connect, is_neon
 import sys
@@ -13,9 +15,8 @@ FIELDS = ["排柜单号","目的仓","实际送货仓","目的仓物流区域","
 
 def load(path):
     # Import into a temporary DB first; never destroy the existing database on failure.
-    temp_db = DB + ".importing"
-    if os.path.exists(temp_db):
-        os.remove(temp_db)
+    fd, temp_db = tempfile.mkstemp(suffix=".importing", dir=os.path.dirname(DB) or ".")
+    os.close(fd)
     conn = sqlite3.connect(temp_db)
     try:
         columns = ",".join('"' + f + '" TEXT' for f in FIELDS)
@@ -98,8 +99,25 @@ def load(path):
             if os.path.exists(temp_db):
                 os.remove(temp_db)
     else:
-        os.replace(temp_db, DB)
+        # Replace only the imported source table. DO and capacity plans have their own lifecycle.
+        try:
+            replace_container_table(temp_db, columns)
+        finally:
+            os.remove(temp_db)
     print("Imported global records:", count)
+
+
+def replace_container_table(temp_db, columns):
+    with closing(sqlite3.connect(DB, timeout=30)) as target, target:
+        target.execute("ATTACH DATABASE ? AS incoming", (temp_db,))
+        target.execute("BEGIN IMMEDIATE")
+        target.execute("DROP TABLE IF EXISTS main.containers")
+        target.execute("CREATE TABLE containers (id INTEGER PRIMARY KEY," + columns + ")")
+        target.execute("INSERT INTO containers SELECT * FROM incoming.containers")
+        target.execute('CREATE UNIQUE INDEX idx_order_no ON containers("排柜单号")')
+        target.execute('CREATE INDEX idx_container_no ON containers("箱号")')
+        target.execute('CREATE INDEX idx_region ON containers("目的仓物流区域")')
+
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:

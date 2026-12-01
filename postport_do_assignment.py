@@ -1,5 +1,6 @@
 """Post-port drayage Delivery Order (DO) assignment register."""
-from datetime import datetime, timezone
+from contextlib import closing
+from datetime import date, datetime, timezone
 import pandas as pd
 import streamlit as st
 from auth import is_admin
@@ -7,18 +8,27 @@ from db_backend import connect as db_connect
 
 STATUSES=("待分配","已分配待确认","供应商已确认","供应商拒绝","已取消")
 
-def show_do_assignment(user, db, containers):
-    st.title("港后拖车商DO分配")
-    st.caption("DO分配记录独立保存；原始「港后拖车行」仅作为建议供应商，不等于已确认DO。")
-    with db_connect(db) as conn:
+def read_assignments(db):
+    with closing(db_connect(db)) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute("""CREATE TABLE IF NOT EXISTS gtms_postport_do_assignments (
             order_no TEXT PRIMARY KEY, container_no TEXT NOT NULL DEFAULT '',
             supplier_name TEXT NOT NULL, status TEXT NOT NULL DEFAULT '已分配待确认',
             assigned_at TEXT NOT NULL, assigned_by TEXT NOT NULL DEFAULT '',
-            confirmed_at TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT ''
+            confirmed_at TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
+            planned_pickup TEXT NOT NULL DEFAULT ''
         )""")
-        assignments=[dict(r) for r in conn.execute("SELECT * FROM gtms_postport_do_assignments").fetchall()]
-    existing={str(r["order_no"]):r for r in assignments}
+        fields = conn.execute("PRAGMA table_info(gtms_postport_do_assignments)").fetchall()
+        if not any(field["name"] == "planned_pickup" for field in fields):
+            conn.execute("ALTER TABLE gtms_postport_do_assignments ADD COLUMN planned_pickup TEXT NOT NULL DEFAULT ''")
+        return {row["order_no"]: dict(row) for row in conn.execute(
+            "SELECT * FROM gtms_postport_do_assignments")}
+
+
+def show_do_assignment(user, db, containers):
+    st.title("港后拖车商DO分配")
+    st.caption("DO分配记录独立保存；原始「港后拖车行」仅作为建议供应商，不等于已确认DO。")
+    existing = read_assignments(db)
     base=containers.copy()
     if "排柜单号" not in base:
         st.warning("业务数据缺少排柜单号，无法进行DO分配。")
@@ -31,6 +41,7 @@ def show_do_assignment(user, db, containers):
     view["DO分配供应商"]=view["排柜单号"].map(lambda k:existing.get(k,{}).get("supplier_name",""))
     view["DO状态"]=view["排柜单号"].map(lambda k:existing.get(k,{}).get("status","待分配"))
     view["分配时间"]=view["排柜单号"].map(lambda k:existing.get(k,{}).get("assigned_at",""))
+    view["计划提柜日"] = view["排柜单号"].map(lambda k: existing.get(k, {}).get("planned_pickup", ""))
     a,b,c=st.columns(3)
     a.metric("业务货柜",len(view))
     b.metric("已创建DO分配",sum(v["status"]!="已取消" for v in existing.values()))
@@ -90,6 +101,8 @@ def show_do_assignment(user, db, containers):
                 pass
         with st.form("do_bulk_confirm"):
             target_supplier=st.selectbox("批量分配给港后拖车商",["请选择"]+supplier_names)
+            bulk_date = st.date_input("批量计划提柜日（可留空）", value=None)
+            pickup_plan = bulk_date.isoformat() if bulk_date else ""
             bulk_notes=st.text_area("批量分配备注")
             acknowledge=st.checkbox("已核对所选柜号与港后拖车商，确认批量创建DO分配")
             preview=st.form_submit_button("预览批量分配")
@@ -99,13 +112,13 @@ def show_do_assignment(user, db, containers):
             else:
                 st.session_state["do_bulk_preview"]={
                     "orders":chosen["排柜单号"].tolist(),
-                    "supplier":target_supplier,"notes":bulk_notes,
+                    "supplier":target_supplier,"notes":bulk_notes,"planned_pickup":pickup_plan,
                 }
         prepared=st.session_state.get("do_bulk_preview")
         if prepared:
             ids=set(chosen["排柜单号"])
             if (set(prepared["orders"])!=ids or prepared["supplier"]!=target_supplier
-                    or prepared["notes"]!=bulk_notes):
+                    or prepared["notes"]!=bulk_notes or prepared.get("planned_pickup", "") != pickup_plan):
                 st.session_state.pop("do_bulk_preview",None)
             else:
                 st.warning(f"即将为 {len(ids)} 柜分配给「{target_supplier}」，状态为「已分配待确认」。")
@@ -117,11 +130,11 @@ def show_do_assignment(user, db, containers):
                         for item in rows:
                             # No upsert: never overwrite existing assignments, even if changed by another user.
                             result=conn.execute("""INSERT INTO gtms_postport_do_assignments
-                                (order_no,container_no,supplier_name,status,assigned_at,assigned_by,confirmed_at,notes)
-                                VALUES (?,?,?,'已分配待确认',?,?,'',?)
+                                (order_no,container_no,supplier_name,status,assigned_at,assigned_by,confirmed_at,notes,planned_pickup)
+                                VALUES (?,?,?,'已分配待确认',?,?,'',?,?)
                                 ON CONFLICT(order_no) DO NOTHING""",
                                 (item["排柜单号"],str(item["箱号"]),target_supplier,now,
-                                 user.get("username",""),bulk_notes.strip()))
+                                 user.get("username",""),bulk_notes.strip(),pickup_plan))
                             saved+=max(0,result.rowcount)
                     st.session_state.pop("do_bulk_preview",None)
                     st.success(f"成功创建 {saved} 条DO分配；{len(rows)-saved} 条已有记录未覆盖。")
@@ -139,6 +152,9 @@ def show_do_assignment(user, db, containers):
     with st.form("do_assignment_edit"):
         supplier=st.selectbox("港后拖车商",["请选择"]+supplier_names,index=(["请选择"]+supplier_names).index(initial) if initial else 0)
         status=st.selectbox("DO状态",STATUSES[1:],index=list(STATUSES[1:]).index(old.get("status","已分配待确认")) if old.get("status","已分配待确认") in STATUSES[1:] else 0)
+        pickup_date = st.date_input("计划提柜日（可留空）",
+                                   value=date.fromisoformat(old["planned_pickup"]) if old.get("planned_pickup") else None,
+                                   key=f"do_pickup_{order}")
         notes=st.text_area("分配说明",old.get("notes",""))
         save=st.form_submit_button("保存DO分配")
     if save:
@@ -150,12 +166,12 @@ def show_do_assignment(user, db, containers):
         if status!="供应商已确认":confirmed=""
         with db_connect(db) as conn:
             conn.execute("""INSERT INTO gtms_postport_do_assignments
-              (order_no,container_no,supplier_name,status,assigned_at,assigned_by,confirmed_at,notes)
-              VALUES (?,?,?,?,?,?,?,?)
+              (order_no,container_no,supplier_name,status,assigned_at,assigned_by,confirmed_at,notes,planned_pickup)
+              VALUES (?,?,?,?,?,?,?,?,?)
               ON CONFLICT(order_no) DO UPDATE SET supplier_name=excluded.supplier_name,
               status=excluded.status,assigned_at=excluded.assigned_at,
-              assigned_by=excluded.assigned_by,confirmed_at=excluded.confirmed_at,notes=excluded.notes""",
-              (order,str(source["箱号"]),supplier,status,now,user.get("username",""),confirmed,notes.strip()))
+              assigned_by=excluded.assigned_by,confirmed_at=excluded.confirmed_at,notes=excluded.notes,planned_pickup=excluded.planned_pickup""",
+              (order,str(source["箱号"]),supplier,status,now,user.get("username",""),confirmed,notes.strip(),pickup_date.isoformat() if pickup_date else ""))
         st.success("DO分配已保存")
         st.rerun()
     st.caption("「供应商已确认」应在收到实际确认后由运营人员记录；当前页面不向供应商自动发送DO。")
