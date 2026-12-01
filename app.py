@@ -1,4 +1,5 @@
 import os
+from importlib import reload
 import sqlite3
 from db_backend import connect as db_connect, read_sql, is_neon
 import tempfile
@@ -6,7 +7,7 @@ from datetime import date, timedelta
 
 import pandas as pd
 import streamlit as st
-from import_data import DB, load
+import import_data
 from container_detail import show_container_detail
 from supplier_overview import show_supplier_overview
 from kpi_overview import show_kpi_overview
@@ -24,12 +25,33 @@ from shipping_lines import show_shipping_lines
 from customs_brokers import show_customs_brokers
 from warehouses import show_warehouses
 from drayage_master import show_drayage_master
-from postport_do_assignment import show_do_assignment
+import postport_do_assignment
+import monthly_capacity
 from contract_rates import show_contract_rates
 from logistics_ai import show_logistics_ai
 from arrival_workbench import default_arrival_eta_range, show_arrival_workbench
 CANADA_COUNTRIES = {"加拿大", "ca", "can", "canada"}
-from intelligent_operations import show_intelligent_lfd, show_ai_fee_review, show_supplier_capacity
+import intelligent_operations
+
+# A Streamlit source update can rerun this entry point with old modules still loaded.
+for dependency, release_attribute in (
+    (monthly_capacity, "show_capacity_import"),
+    (postport_do_assignment, "read_assignments"),
+    (import_data, "replace_container_table"),
+    (intelligent_operations, "show_supplier_pickup_performance"),
+):
+    if not hasattr(dependency, release_attribute):
+        reload(dependency)
+
+CAPACITY_REGIONS = monthly_capacity.REGIONS
+capacity_execution = monthly_capacity.execution
+show_monthly_capacity = monthly_capacity.show_monthly_capacity
+show_workbench_capacity = monthly_capacity.show_workbench_capacity
+DB, load = import_data.DB, import_data.load
+show_do_assignment = postport_do_assignment.show_do_assignment
+show_intelligent_lfd = intelligent_operations.show_intelligent_lfd
+show_ai_fee_review = intelligent_operations.show_ai_fee_review
+show_supplier_pickup_performance = intelligent_operations.show_supplier_pickup_performance
 
 st.set_page_config(page_title="司顺国际物流港后运营工作台", page_icon="🚢", layout="wide")
 apply_theme()
@@ -289,7 +311,13 @@ if page == "数据管理":
         st.info("尚未导入业务数据。请先上传源文件。")
     else:
         with db_connect(DB) as conn:
-            st.metric("当前数据库记录数", conn.execute("SELECT COUNT(*) FROM containers").fetchone()[0])
+            has_containers = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='containers'"
+            ).fetchone()
+            if has_containers:
+                st.metric("当前数据库记录数", conn.execute("SELECT COUNT(*) FROM containers").fetchone()[0])
+            else:
+                st.info("尚未导入业务数据。请先上传源文件。")
     uploaded = st.file_uploader("上传 HTML 表格导出格式的 .xls / .html 文件", type=["xls", "html", "htm"])
     if uploaded is not None and st.button("确认导入并替换当前数据库", type="primary"):
         with tempfile.NamedTemporaryFile(suffix=".xls", delete=False) as tmp:
@@ -307,9 +335,35 @@ if page == "数据管理":
             os.unlink(path)
     st.stop()
 
-if not is_neon() and not os.path.exists(DB):
-    st.warning("当前 SQLite 尚无业务数据库。请管理员进入「业务数据导入管理」上传原始业务数据。")
+CAPACITY_PAGE = "🧠 智能运营中心｜供应商绩效与产能"
+if page == CAPACITY_PAGE:
+    with db_connect(DB) as conn:
+        has_containers = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='containers'"
+        ).fetchone()
+    if has_containers:
+        data = read_db(os.path.getmtime(DB))
+        us_containers = data.loc[data["目的仓国家"].map(is_us_country)].copy()
+        us_containers["区域"] = us_containers["目的仓物流区域"].fillna("").map(region)
+        us_containers = us_containers[us_containers["区域"].isin(CAPACITY_REGIONS.values())]
+    else:
+        us_containers = pd.DataFrame(columns=["排柜单号", "区域", "港后拖车行"])
+    show_monthly_capacity(DB, user, us_containers)
+    if not us_containers.empty:
+        with st.expander("历史供应商提柜绩效"):
+            show_supplier_pickup_performance(us_containers)
     st.stop()
+
+if not is_neon():
+    has_containers = False
+    if os.path.exists(DB):
+        with db_connect(DB) as conn:
+            has_containers = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='containers'"
+            ).fetchone()
+    if not has_containers:
+        st.warning("当前 SQLite 尚无业务数据库。请管理员进入「业务数据导入管理」上传原始业务数据。")
+        st.stop()
 
 df = read_db("neon" if is_neon() else os.path.getmtime(DB))
 # All reporting uses 排柜单号 as the business key; 箱号 is allowed to repeat.
@@ -336,6 +390,8 @@ if "目的港预计卸柜时间" not in df.columns:
 if "ETA（计算）" not in df and "ETA(计算)" not in df:
     st.warning("数据库尚未保存ETA（计算），请重新上传完整源表启用第三级日期兜底。")
 df["统计日期_dt"] = df["ETA日期_dt"].fillna(pd.to_datetime(df["目的港预计卸柜时间"], errors="coerce", format="mixed")).fillna(pd.to_datetime(df.get("ETA（计算）", df.get("ETA(计算)", pd.Series("", index=df.index))), errors="coerce", format="mixed"))
+if page == "运营总览":
+    workbench_actual = capacity_execution(DB, df.loc[df["目的仓国家"].map(is_us_country)])
 # Shared sidebar filters for operational reports. Always use post-port supplier field.
 # The date range is inclusive; missing/invalid ETA is excluded only when a range is enabled.
 with st.sidebar:
@@ -440,8 +496,6 @@ if page == "🧠 智能运营中心｜LFD预警与催办":
     show_intelligent_lfd(df)
 elif page == "🧠 智能运营中心｜AI异常费用审核":
     show_ai_fee_review(df)
-elif page == "🧠 智能运营中心｜供应商绩效与产能":
-    show_supplier_capacity(df)
 elif page == "港后供应商KPI考核":
     show_monthly_supplier_entry(df, user)
 elif page == "全美港后供应商总览":
@@ -454,6 +508,9 @@ elif page == "运营总览":
         with tab:
             z = q if name is None else q[q["区域"] == name]
             st.subheader(name or "美国港后运营总览")
+            code = next((code for code, label in CAPACITY_REGIONS.items() if label == name), None)
+            if code:
+                show_workbench_capacity(DB, today.strftime("%Y-%m"), code, workbench_actual)
             arrived = z["ATA日期_dt"].dt.normalize().le(today)
             discharged = pd.to_datetime(z["目的港/站卸柜日期"], errors="coerce", format="mixed").dt.normalize().le(today)
             picked = z["进口实际提箱时间_dt"].notna()
