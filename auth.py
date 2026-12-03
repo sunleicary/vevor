@@ -14,6 +14,7 @@ import streamlit as st
 AUTH_DB = os.environ.get("AUTH_DB_PATH", os.path.join(os.path.dirname(__file__), "users.db"))
 ROLES = ("系统管理员", "港后运营人员", "港后拖车商", "财务结算", "海外仓运营人员")
 LEGACY_ROLES = {"管理员": "系统管理员", "运营人员": "港后运营人员", "只读用户": "海外仓运营人员"}
+MENU_SCHEMA_VERSION = "3.2.0-1"
 MODULES = {
     "港后运营管理": ["全球国际物流运营总览", "港口与铁路到站动态监控中心-美国", "港口与铁路到站动态监控中心-加拿大", "港口与铁路到站动态监控中心-澳洲", "港口与铁路到站动态监控中心-墨西哥", "港口与铁路到站动态监控中心-欧洲与英国", "港后运营工作台-美国", "港后运营工作台-非美国", "货柜详细信息查询", "物流AI助理", "港后拖车商DO分配", "港后LFD智能预警管理", "港后供应商产能与计划管理"],
     "国际物流KPI绩效管理": ["港后供应商绩效管理", "港前供应商绩效管理", "端到端国际物流时效分析"],
@@ -69,6 +70,7 @@ def manage_roles(user):
         st.error("仅系统管理员可管理角色。")
         return
     st.title("角色管理")
+    st.caption(f"菜单配置版本：{MENU_SCHEMA_VERSION} · 共 {len(ALL_MODULES)} 个功能菜单")
     st.caption("角色权限保存在当前数据库；变更后用户下次页面刷新生效。外部供应商数据隔离未完成前不开放业务数据页面。")
     ensure_roles()
     with _connect() as conn:

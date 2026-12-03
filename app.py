@@ -15,6 +15,10 @@ from monthly_kpi import show_monthly_kpi
 from monthly_supplier_entry import show_monthly_supplier_entry
 from global_overview import show_global_overview, is_us_country
 from theme import apply_theme
+import auth
+# Streamlit may retain imported modules across source updates.
+if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-1":
+    reload(auth)
 from auth import login_gate, manage_users, change_own_password, manage_roles, permitted_modules, is_admin
 from database_backup import show_database_backup
 from database_status import show_database_status
@@ -109,21 +113,7 @@ with st.sidebar:
     st.markdown('<div class="vevor-sidebar-logo">VEVOR®</div>', unsafe_allow_html=True)
     st.caption(f'{user["username"]} · {user["role"]}')
     # Business domains; labels are kept separate from legacy handlers.
-    navigation = {
-        "港后运营管理": [
-            "全球国际物流运营总览", "港口与铁路到站动态监控中心-美国", "港口与铁路到站动态监控中心-加拿大", "港口与铁路到站动态监控中心-澳洲", "港口与铁路到站动态监控中心-墨西哥", "港口与铁路到站动态监控中心-欧洲与英国", "港后运营工作台-美国", "港后运营工作台-非美国", "货柜详细信息查询", "物流AI助理", "港后拖车商DO分配", "港后LFD智能预警管理",
-            "港后供应商产能与计划管理",
-        ],
-        "国际物流KPI绩效管理": ["港后供应商绩效管理", "港前供应商绩效管理", "端到端国际物流时效分析"],
-        "港后拖车行结算管理": [
-            "拖车行合同管理", "拖车行异常费用管理", "账期与费用结算管理",
-        ],
-        "企业主数据管理": [
-            "全球国家与业务区域管理", "全球港口与码头管理",
-            "船司管理", "清关行管理", "海外仓主数据管理", "拖车行主数据管理",
-        ],
-        "系统管理": ["角色管理", "用户管理", "系统数据备份", "业务数据导入管理", "国际物流服务商KPI数据导入", "数据库连接状态管理"],
-    }
+    navigation = auth.MODULES
     allowed_modules = permitted_modules(user)
     visible_domains = [domain for domain in navigation if any(item in allowed_modules for item in navigation[domain])]
     # Tree navigation: expand/collapse first-level groups and click child pages.
