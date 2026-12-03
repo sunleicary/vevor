@@ -21,15 +21,63 @@ CANADA_NODES = {
     "卡尔加里铁路站": (51.04,-114.07,r"卡尔加里|calgary|\bCACAL\b"),
 }
 CANADA_COUNTRIES = {"加拿大","ca","can","canada"}
+AU_NODES = {
+    "悉尼港": (-33.96,151.21,r"悉尼|雪梨|sydney|botany|\bAUSYD\b|\bAUBTB\b"),
+    "墨尔本港": (-37.83,144.91,r"墨尔本|melbourne|\bAUMEL\b"),
+    "布里斯班港": (-27.38,153.17,r"布里斯班|brisbane|\bAUBNE\b"),
+    "弗里曼特尔港": (-32.05,115.74,r"弗里曼特尔|fremantle|\bAUFRE\b"),
+    "阿德莱德港": (-34.78,138.48,r"阿德莱德|adelaide|\bAUADL\b"),
+    "达尔文港": (-12.48,130.88,r"达尔文|darwin|\bAUDRW\b"),
+}
+MX_NODES = {
+    "曼萨尼约港": (19.06,-104.30,r"曼萨尼约|曼萨尼尤|manzanillo|\bMXZLO\b"),
+    "拉萨罗卡德纳斯港": (17.94,-102.18,r"拉萨罗|l[aá]zaro[ _-]*c[aá]rdenas|\bMXLZC\b"),
+    "韦拉克鲁斯港": (19.21,-96.14,r"韦拉克鲁斯|维拉克鲁斯|veracruz|\bMXVER\b"),
+    "阿尔塔米拉港": (22.48,-97.87,r"阿尔塔米拉|altamira|\bMXATM\b"),
+    "恩塞纳达港": (31.85,-116.63,r"恩塞纳达|ensenada|\bMXESE\b"),
+    "墨西哥城铁路站": (19.43,-99.13,r"墨西哥城|mexico[ _-]*city|ciudad[ _-]*de[ _-]*m[eé]xico|\bMXMEX\b"),
+    "蒙特雷铁路站": (25.69,-100.32,r"蒙特雷|monterrey|\bMXMTY\b"),
+}
+EU_NODES = {
+    "费利克斯托港": (51.95,1.31,r"felixstowe|费利克斯托|GBFXT"),
+    "南安普敦港": (50.9,-1.4,r"southampton|南安普敦|南安普顿|GBSOU"),
+    "伦敦门户港": (51.51,0.48,r"london gateway|伦敦门户|GBLGP"),
+    "利物浦港": (53.45,-3.02,r"liverpool|利物浦|GBLIV"),
+    "鹿特丹港": (51.95,4.14,r"rotterdam|鹿特丹|NLRTM"),
+    "安特卫普港": (51.27,4.32,r"antwerp|antwerpen|安特卫普|BEANR"),
+    "汉堡港": (53.53,9.96,r"hamburg|汉堡|DEHAM"),
+    "不来梅哈芬港": (53.55,8.57,r"bremerhaven|不来梅哈芬|DEBRV"),
+    "勒阿弗尔港": (49.48,0.12,r"le havre|勒阿弗尔|FRLEH"),
+    "马赛福斯港": (43.42,4.86,r"marseille|fos sur mer|马赛|FRMRS|FRFOS"),
+    "格但斯克港": (54.4,18.68,r"gdansk|gdańsk|格但斯克|PLGDN"),
+    "格丁尼亚港": (54.53,18.55,r"gdynia|格丁尼亚|PLGDY"),
+    "热那亚港": (44.4,8.92,r"genoa|genova|热那亚|ITGOA"),
+    "拉斯佩齐亚港": (44.1,9.84,r"la spezia|拉斯佩齐亚|ITSPE"),
+    "的里雅斯特港": (45.63,13.77,r"trieste|的里雅斯特|ITTRS"),
+    "巴塞罗那港": (41.35,2.16,r"barcelona|巴塞罗那|ESBCN"),
+    "瓦伦西亚港": (39.44,-0.32,r"valencia|瓦伦西亚|ESVLC"),
+    "阿尔赫西拉斯港": (36.13,-5.43,r"algeciras|阿尔赫西拉斯|ESALG"),
+    "比雷埃夫斯港": (37.94,23.63,r"piraeus|比雷埃夫斯|GRPIR"),
+    "布拉格铁路站": (50.08,14.43,r"prague|praha|布拉格|CZPRG"),
+    "杜伊斯堡铁路站": (51.45,6.75,r"duisburg|杜伊斯堡|DEDUI"),
+    "华沙铁路站": (52.23,21.01,r"warsaw|warszawa|华沙|PLWAW"),
+}
+COUNTRY_NODES = {"US":NODES,"CA":CANADA_NODES,"AU":AU_NODES,"MX":MX_NODES,"EU":EU_NODES}
+COUNTRY_LABELS = {"US":"美国","CA":"加拿大","AU":"澳洲","MX":"墨西哥","EU":"欧洲与英国"}
+COUNTRY_ALIASES = {"US":{"美国","us","usa","america","united states","united states of america"},"CA":CANADA_COUNTRIES,"AU":{"澳洲","澳大利亚","au","aus","australia"},"MX":{"墨西哥","mx","mex","mexico","méxico"}}
+from arrival_europe_config import EU_ALIAS_TO_COUNTRY
+COUNTRY_ALIASES["EU"] = set(EU_ALIAS_TO_COUNTRY)
+
+
 
 def build_arrivals(frame, today, country="US"):
-    nodes = CANADA_NODES if country == "CA" else NODES
+    nodes = COUNTRY_NODES[country]
     z=frame.copy()
     def txt(col):
         return z.get(col,pd.Series("",index=z.index)).fillna("").astype(str).str.strip()
     def dt(col):
         return pd.to_datetime(txt(col),errors="coerce",format="mixed").dt.normalize()
-    z=z.loc[txt("目的仓国家").str.casefold().isin(CANADA_COUNTRIES if country == "CA" else ["美国","us","usa","america","united states","united states of america"])].copy()
+    z=z.loc[txt("目的仓国家").str.casefold().isin(COUNTRY_ALIASES[country])].copy()
     calc=dt("ETA（计算）").fillna(dt("ETA(计算)"))
     z["统计日期"]=dt("ETA日期").fillna(dt("目的港预计卸柜时间")).fillna(calc)
     z["日期来源"]="ETA日期"
@@ -59,8 +107,58 @@ def build_arrivals(frame, today, country="US"):
     return z
 
 
+def render_europe_map(summary):
+    """Offline schematic of Europe and the UK; not a geographic boundary dataset."""
+    import html
+    import math
+    # Simplified hand-drawn coastlines in lon/lat; no external basemap.
+    outlines = [
+        [(-9.5,36.9),(-9.3,43),(-8,43.8),(-1.5,43.4),(-1.8,46.2),(-4.8,48.5),(-1.6,49.7),(2,51.1),(4.5,53.4),(8.5,54.9),(8.1,57.6),(10.6,57.8),(12.6,55.4),(14.2,54.2),(19,54.9),(21,56.1),(24,57.5),(28,59.5),(31,60),(32,55),(34,50),(30,46),(28,44),(28,41.9),(25,40.8),(24,38),(22,36),(21,39),(19,41),(18,43),(15,45.7),(13,45.6),(12,44),(16,41),(18,40),(16,39),(15,38),(13,41),(10,44),(7.5,43.5),(4,43),(3,42.5),(0,40.5),(-0.4,38),(-5.5,36),(-9.5,36.9)],
+        [(5,58),(5,61),(9,63),(12,66),(18,69),(25,71),(31,70),(29,65),(25,60),(22,60),(19,64),(17,61),(18,58),(14,55.5),(12,57),(11,60),(8,58)],
+        [(-5.7,50),(-3,50.2),(1.4,51.2),(0.5,53),(-1,55),(-2,57),(-3,58.7),(-5.6,58.5),(-6,56),(-4.5,54.8),(-5.2,52),(-5.7,50)],
+        [(-10.5,51.5),(-9.8,54.4),(-7.5,55.4),(-5.5,54.6),(-6,52),(-8,51.4)],
+        [(8.1,41.3),(9.7,41.2),(9.5,39),(8.3,39)],[(8.5,43),(9.5,42.8),(9.4,41.4),(8.6,41.5)],
+        [(12.4,38),(15.5,38.2),(14.8,36.7)],[(23.3,35.6),(26.3,35.5),(25.5,35)],
+        [(-24.5,63.5),(-23,66),(-17,66.5),(-13.5,65),(-16,63.5),(-21,63.2)],
+    ]
+    def project(lon, lat):
+        return 35+(lon+25)*13.0, 25+(72-lat)*14.0
+    land = []
+    for polygon in outlines:
+        coords = [project(lon,lat) for lon,lat in polygon]
+        land.append('<polygon points="'+' '.join(f"{x:.1f},{y:.1f}" for x,y in coords)+'" fill="#dce6ed" stroke="#9eb1c2" stroke-width="1.2"/>')
+    active = [name for name in EU_NODES if int(summary.loc[name,"总柜量"]) > 0]
+    show_zero = st.checkbox("显示零柜量节点", value=False, key="eu_map_zero_nodes")
+    names = list(EU_NODES) if show_zero else active
+    dots = []
+    for name in names:
+        lat,lon,_ = EU_NODES[name]
+        x,y = project(lon,lat)
+        total = int(summary.loc[name,"总柜量"])
+        arrived = int(summary.loc[name,"已到港/站"])
+        overdue = int(summary.loc[name,"逾期未记录到港"])
+        color = ("#2877b8" if name.endswith("铁路站") else "#d97736") if total else "#929da7"
+        radius = min(12, 4+math.sqrt(total)*0.5)
+        detail = html.escape(f"{name} | 总柜量 {total} | 已到 {arrived} | 未记录到港 {total-arrived} | ETA已过 {overdue}")
+        dots.append(f'<g><title>{detail}</title><circle cx="{x:.1f}" cy="{y:.1f}" r="{radius:.1f}" fill="{color}" stroke="white" stroke-width="1.5"/><text x="{x:.1f}" y="{y-radius-3:.1f}" text-anchor="middle" font-size="11" font-weight="700" fill="#20364a" stroke="#f7fafc" stroke-width="2.5" paint-order="stroke">{html.escape(name)} {total:,}</text></g>')
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 825 565" width="100%" role="img" aria-label="欧洲与英国静态地理示意图" style="display:block;background:#f1f6fa;border:1px solid #d8e3ec;border-radius:8px">'+''.join(land)+''.join(dots)+'</svg>'
+    st.markdown(svg, unsafe_allow_html=True)
+    st.caption("欧洲与英国静态示意图（非精确国界） · 橙色：海运港口 · 蓝色：铁路站 · 灰色：零柜量节点。悬停查看节点柜量。")
+    unknown = int(summary.loc["其他/待核实","总柜量"])
+    st.caption(f"未识别目的地：{unknown:,} 柜（不绘制，仍计入总量）。")
+    with st.expander("港口与铁路节点统计表"):
+        st.dataframe(summary.reset_index(),hide_index=True,use_container_width=True)
+
+
 def render_schematic(summary, country="US"):
     """Static geographic image background and live overlay cards; no map service."""
+    if country == "EU":
+        render_europe_map(summary)
+        return
+    if country in ("AU", "MX"):
+        st.dataframe(summary[["总柜量","已到港/站","未记录实际到港/站"]].reset_index(),hide_index=True,use_container_width=True)
+        st.caption("按目的地识别港/站；未匹配或多重匹配归入其他/待核实。")
+        return
     import html
     outline = "M38,24 L370,24 L380,28 L412,34 L451,32 L494,49 L508,62 L526,89 L515,107 L565,98 L568,89 L590,89 L614,72 L654,72 L681,43 L699,47 L699,64 L708,74 L671,88 L662,104 L672,112 L625,123 L613,145 L606,139 L600,165 L603,185 L596,194 L563,210 L536,235 L536,252 L551,289 L547,310 L538,310 L518,277 L520,269 L508,253 L491,256 L475,247 L437,250 L439,262 L421,262 L393,255 L376,258 L346,278 L343,292 L346,302 L324,296 L300,259 L282,255 L275,264 L265,261 L252,244 L234,231 L213,231 L213,236 L180,236 L135,219 L107,222 L90,204 L65,197 L19,128 L21,108 L18,99 L25,66 L16,34 L35,36 L41,47 L44,44 Z"
     positions = {
@@ -82,7 +180,7 @@ def render_schematic(summary, country="US"):
             "蒙特利尔港": ("55%", "13%", False),
             "哈利法克斯港": ("78%", "46%", False),
         }
-    country_label = "加拿大" if country == "CA" else "美国"
+    country_label = COUNTRY_LABELS[country]
     cards=[]
     for name,(left,top,rail) in positions.items():
         total=int(summary.loc[name,"总柜量"])
@@ -179,8 +277,8 @@ def vessel_port_groups(vessels, country="US"):
         ("萨凡纳港",NODES["萨凡纳港"][2]),
         ("休斯顿港",NODES["休斯顿港"][2]),
     ]
-    if country == "CA":
-        port_groups = [(name, values[2]) for name, values in CANADA_NODES.items() if name.endswith("港")]
+    if country != "US":
+        port_groups = [(name, values[2]) for name, values in COUNTRY_NODES[country].items() if name.endswith("港")]
     port_names=vessels["卸货港"].fillna("").astype(str)
     assigned=pd.Series(False,index=vessels.index)
     groups=[]
@@ -210,8 +308,8 @@ def default_arrival_eta_range(today):
 
 
 def show_arrival_workbench(frame, eta_range=None, eta_enabled=True, country="US"):
-    nodes = CANADA_NODES if country == "CA" else NODES
-    country_label = "加拿大" if country == "CA" else "美国"
+    nodes = COUNTRY_NODES[country]
+    country_label = COUNTRY_LABELS[country]
     today=pd.Timestamp(date.today())
     all_rows=build_arrivals(frame,today,country)
     st.markdown("""<style>
@@ -224,7 +322,7 @@ def show_arrival_workbench(frame, eta_range=None, eta_enabled=True, country="US"
 [data-testid="stMain"]:has(.arrival-page-title) [data-testid="stVerticalBlock"] {gap:.5rem!important}
 [data-testid="stMain"]:has(.arrival-page-title) [data-testid="stTabs"] button {padding:6px 12px!important}
 [data-testid="stMain"]:has(.arrival-page-title) [data-testid="stCaptionContainer"] p {opacity:.85}
-</style><div class="arrival-page-title">港口与铁路到站动态监控中心</div>""",unsafe_allow_html=True)
+</style><div class="arrival-page-title">港口与铁路到站动态监控中心</div>""".replace("监控中心</div>", "监控中心-"+country_label+"</div>"),unsafe_allow_html=True)
     if eta_enabled:
         if eta_range is None:
             eta_range = default_arrival_eta_range(today)
@@ -252,6 +350,12 @@ def show_arrival_workbench(frame, eta_range=None, eta_enabled=True, country="US"
     cols=st.columns(5)
     for c,(name,val) in zip(cols,[(country_label+"总柜量",f"{len(z):,}"),("已到港/站",f"{arrived:,}"),("在途柜量",f"{len(z)-arrived:,}"),("船舶异常航次",f"{len(vessel_risk):,}"),("ETA已过待核实",f"{int(z['逾期未记录到港'].sum()):,}")]):
         c.metric(name,val,help="按船司、船名、航次、卸货港去重；海运ATA或当前日期超过卸货港ETA一天。缺失或冲突日期单列待核实。" if name=="船舶异常航次" else None)
+    if country == "EU":
+        st.subheader("欧洲与英国各国柜量")
+        country_rows = z.assign(国家=z["目的仓国家"].fillna("").astype(str).str.strip().str.casefold().map(EU_ALIAS_TO_COUNTRY))
+        country_summary = country_rows.groupby("国家").agg(总柜量=("排柜单号","size"),已到港站=("已到港/站","sum")).reset_index()
+        country_summary["未记录实际到港/站"] = country_summary["总柜量"] - country_summary["已到港站"]
+        st.dataframe(country_summary.sort_values("总柜量",ascending=False),hide_index=True,use_container_width=True)
     groups = vessel_port_groups(vessels,country)
     left,right=st.columns([2,1])
     with left:
@@ -292,8 +396,8 @@ def show_arrival_workbench(frame, eta_range=None, eta_enabled=True, country="US"
         "🚆 芝加哥 CHI": "芝加哥铁路站",
         "🏭 亚特兰大 ATL": "亚特兰大铁路站",
     }
-    if country == "CA":
-        region_options = {"🇨🇦 加拿大总览": None, **{name: name for name in nodes}}
+    if country != "US":
+        region_options = {country_label+"总览": None, **{name: name for name in nodes}, "其他/待核实":"其他/待核实"}
     st.markdown("""
 <style>
 .st-key-arrival_analysis_region [role="radiogroup"] {
@@ -315,7 +419,7 @@ def show_arrival_workbench(frame, eta_range=None, eta_enabled=True, country="US"
 """, unsafe_allow_html=True)
     region = st.radio(
         "分析区域", list(region_options), horizontal=True,
-        label_visibility="collapsed", key="arrival_analysis_region" if country == "US" else "arrival_analysis_region_ca",
+        label_visibility="collapsed", key="arrival_analysis_region" if country == "US" else "arrival_analysis_region_"+country.lower(),
     )
     node = region_options[region]
     carrier_rows = z
@@ -323,7 +427,7 @@ def show_arrival_workbench(frame, eta_range=None, eta_enabled=True, country="US"
         carrier_rows = z.loc[z["最终港/站"].eq(node)]
         vessels, missing_identity = build_vessel_alerts(carrier_rows, today)
         vessel_risk = vessels[vessels["船舶状态"].isin(["延误到港", "逾期未确认到港"])]
-        groups = vessel_port_groups(vessels)
+        groups = vessel_port_groups(vessels,country)
         confirmed = vessels["实际到港ATA"].notna() & vessels["船舶状态"].ne("数据待核实")
         pending = vessels["船舶状态"].isin(["计划到港", "逾期未确认到港"])
     tab_plan, tab_vessel, tab_actual, tab_risk, tab_carrier = st.tabs(
@@ -428,6 +532,18 @@ def show_arrival_workbench(frame, eta_range=None, eta_enabled=True, country="US"
         with st.expander("全部船舶到港状态（含数据待核实）"):
             st.dataframe(vessels,hide_index=True,use_container_width=True)
         st.download_button("下载异常航次 CSV",vessel_risk.to_csv(index=False).encode("utf-8-sig"),"vessel_alerts.csv","text/csv")
+    with st.expander("货柜查询与明细"):
+        query = st.text_input("搜索柜号或排柜单号",key="arrival_container_query_"+country).strip()
+        detail = carrier_rows.copy()
+        if query:
+            match = pd.Series(False,index=detail.index)
+            for col in ("排柜单号","柜号","海柜号","集装箱号"):
+                if col in detail:
+                    match |= detail[col].fillna("").astype(str).str.contains(query,case=False,regex=False)
+            detail = detail.loc[match]
+        cols = [c for c in ("排柜单号","柜号","海柜号","集装箱号","目的仓国家","目的仓物流区域","目的地","最终港/站","卸货港","船公司","实际船名","实际航次","港后拖车行","统计日期","实际到港/站","到港状态") if c in detail]
+        st.dataframe(detail[cols],hide_index=True,use_container_width=True)
+        st.download_button("下载货柜明细 CSV",detail[cols].to_csv(index=False).encode("utf-8-sig"),f"arrival_{country}.csv","text/csv",key="arrival_detail_"+country)
     with tab_carrier:
         if carrier_rows.empty:
             st.info("当前筛选范围内无货柜记录。")

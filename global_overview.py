@@ -90,12 +90,14 @@ def _details(z, key):
     _download(visible, f"全球港后货柜明细_{key}.csv", f"global_details_{key}")
 
 
-def show_global_overview(df):
+def show_global_overview(df, non_us=False):
+    if non_us:
+        df = df.loc[~df["目的仓国家"].map(is_us_country)].copy()
     st.markdown("""<div style="background:linear-gradient(105deg,#092653,#134a88 80%,#ef5b20);
       border-radius:12px;padding:17px 24px;margin-bottom:12px;color:white">
       <div style="font-size:1.5rem;font-weight:750">🌍 全球港后运营总览</div>
       <div style="color:#dbe8fa;font-size:.9rem;margin-top:4px">
-      国家管理 / 区域处理进度 / 港后供应商 / 异常预警</div></div>""", unsafe_allow_html=True)
+      国家管理 / 区域处理进度 / 港后供应商 / 异常预警</div></div>""".replace("全球港后运营总览", "港后运营工作台-非美国" if non_us else "全球港后运营总览"), unsafe_allow_html=True)
     required = {"目的仓国家", "目的仓物流区域", "港后拖车行"}
     if not required.issubset(df.columns):
         st.error("缺少必要字段：" + "、".join(sorted(required - set(df.columns))))
@@ -132,8 +134,9 @@ def show_global_overview(df):
         return
     countries = _summary(data, "国家")
     names = countries["国家"].tolist()
-    country = st.selectbox("🌐 国家运营中心", ["全球全部"] + names, key="global_selected_country")
-    z = data if country == "全球全部" else data[data["国家"].eq(country)]
+    all_label = "非美国全部" if non_us else "全球全部"
+    country = st.selectbox("🌐 国家运营中心", [all_label] + names, key="non_us_selected_country" if non_us else "global_selected_country")
+    z = data if country == all_label else data[data["国家"].eq(country)]
     total = len(z)
     kpis = [("总柜量", total), ("区域数", len(z[["国家", "区域"]].drop_duplicates())),
             ("已到港/站", int(z["已到港"].sum())), ("已提柜", int(z["已提柜"].sum())),
