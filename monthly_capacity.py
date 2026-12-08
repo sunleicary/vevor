@@ -1019,6 +1019,100 @@ def show_warehouse_detail_comparison(containers, periods):
     st.download_button("导出海外仓计划与实际占比 Excel",buffer.getvalue(),file_name=f"海外仓计划与实际占比_{start}_{end}.xlsx",mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",key="warehouse_detail_export")
 
 
+def show_warehouse_delivery_query(containers, periods):
+    import pandas as pd
+    import streamlit as st
+    from datetime import timedelta
+    from io import BytesIO
+    st.subheader("美国港后供应商产能计划与实际送仓查询")
+    st.caption("按实际送仓日期、实际送货仓及排柜单号查询；计划占比继承所属区域有效计划。")
+    required = {"实际送货仓","实际送仓时间","排柜单号","港后拖车行"}
+    if not required.issubset(containers.columns):
+        st.warning("台账缺少必要字段。")
+        return
+    today = date.today()
+    previous = today.replace(day=1)-timedelta(days=1)
+    a,b = st.columns(2)
+    start = a.date_input("开始送仓日期",previous.replace(day=1),key="delivery_query_start")
+    end = b.date_input("结束送仓日期",previous,key="delivery_query_end")
+    if not start or not end or start>end:
+        st.warning("请选择有效日期范围。")
+        return
+    z = containers.copy()
+    z["港后拖车行"] = z["港后拖车行"].map(lambda v:"其他" if str(v).strip()=="深圳云翔国际货运代理有限公司" else v)
+    z["区域"] = z.apply(warehouse_allocation_region,axis=1)
+    _,detail,_ = allocation_comparison(z,start.strftime("%Y-%m"),{},"实际送仓时间",False,WAREHOUSE_REGIONS,end_month=end.strftime("%Y-%m"))
+    dates = pd.to_datetime(detail["实际送仓时间"],errors="coerce",format="mixed").dt.normalize()
+    detail = detail.loc[dates.between(pd.Timestamp(start),pd.Timestamp(end))].copy()
+    detail["实际送货仓"] = detail["实际送货仓"].fillna("未记录").astype(str).str.strip().replace("","未记录")
+    a,b = st.columns(2)
+    region = a.selectbox("运营区域",["全部区域"]+list(WAREHOUSE_REGIONS.values())+["待确认"],key="delivery_query_region")
+    scope = detail if region=="全部区域" else detail.loc[detail["区域"].eq(region)]
+    warehouses = sorted(scope["实际送货仓"].unique())
+    warehouse = b.selectbox("实际送货仓",["全部海外仓"]+warehouses,key="delivery_query_warehouse_"+region)
+    scope = scope if warehouse=="全部海外仓" else scope.loc[scope["实际送货仓"].eq(warehouse)]
+    names = sorted(scope["供应商键"].unique())
+    a,b = st.columns(2)
+    supplier = a.selectbox("港后拖车商",["全部供应商"]+names,key="delivery_query_supplier_"+region+"_"+warehouse)
+    query = b.text_input("排柜单号 / 箱号",key="delivery_query_search").strip()
+    pieces = []
+    for (reg,wh),part in scope.groupby(["区域","实际送货仓"]):
+        if reg not in WAREHOUSE_REGIONS.values():
+            continue
+        result,_,_,_,_ = warehouse_effective_comparison(part,start.strftime("%Y-%m"),periods,end.strftime("%Y-%m"))
+        code = next(k for k,v in WAREHOUSE_REGIONS.items() if v==reg)
+        result = result.loc[result["区域"].eq(code)].copy()
+        result["海外仓"] = wh
+        pieces.append(result[["区域","海外仓","供应商","区域总柜量","实际柜量","计划占比 %","实际占比 %","占比差额 pp"]])
+    summary = pd.concat(pieces,ignore_index=True) if pieces else pd.DataFrame(columns=["区域","海外仓","供应商","区域总柜量","实际柜量","计划占比 %","实际占比 %","占比差额 pp"])
+    summary = summary.rename(columns={"区域总柜量":"仓库总柜量"})
+    visible = scope if supplier=="全部供应商" else scope.loc[scope["供应商键"].eq(supplier)]
+    if query:
+        mask = visible["排柜单号"].astype(str).str.contains(query,case=False,regex=False)
+        for col in ("箱号","集装箱号","货柜号"):
+            if col in visible:
+                mask |= visible[col].astype(str).str.contains(query,case=False,regex=False)
+        visible = visible.loc[mask]
+    k1,k2,k3 = st.columns(3)
+    k1.metric("仓库范围实际到仓柜量",f"{len(scope):,}")
+    k2.metric("查询匹配柜量",f"{len(visible):,}")
+    k3.metric("涉及海外仓",visible["实际送货仓"].nunique())
+    st.markdown("#### 供应商计划与实际占比")
+    st.caption("占比以所选仓库及日期范围全部柜量为分母，不受供应商或柜号搜索影响；未识别区域不计算计划占比。")
+    st.dataframe(summary.style.format({"计划占比 %":"{:.2f}%","实际占比 %":"{:.2f}%","占比差额 pp":"{:+.2f}"},na_rep="—"),hide_index=True,use_container_width=True)
+    st.markdown("#### 实际送仓货柜明细")
+    fields = ["区域","实际送货仓","港后拖车行","排柜单号","箱号","集装箱号","货柜号","实际送仓时间","预计送仓时间","进口实际提箱时间","实际还柜日期","目的港","港后内部备注"]
+    fields = [f for f in fields if f in visible.columns]
+    rows = visible.assign(_sort=pd.to_datetime(visible["实际送仓时间"],errors="coerce",format="mixed")).sort_values("_sort",ascending=False)[fields]
+    size = st.selectbox("每页记录数",[50,100,200],key="delivery_query_page_size")
+    pages = max(1,(len(rows)+size-1)//size)
+    page = st.number_input("页码",min_value=1,max_value=pages,value=1,step=1,key=f"delivery_query_page_{pages}")
+    st.caption(f"共 {len(rows):,} 条记录 / {pages} 页")
+    st.dataframe(rows.iloc[(page-1)*size:page*size],hide_index=True,use_container_width=True)
+    buffer = BytesIO()
+    with pd.ExcelWriter(buffer,engine="openpyxl") as writer:
+        export = summary.copy()
+        for col in ("计划占比 %","实际占比 %"):
+            export[col] = pd.to_numeric(export[col],errors="coerce")/100
+        export.to_excel(writer,index=False,sheet_name="仓库占比汇总")
+        rows.to_excel(writer,index=False,sheet_name="实际送仓明细")
+        from openpyxl.styles import Font, PatternFill
+        for ws in writer.sheets.values():
+            ws.freeze_panes="A2"
+            ws.auto_filter.ref=ws.dimensions
+            for cell in ws[1]:
+                cell.fill=PatternFill("solid",fgColor="17365D")
+                cell.font=Font(bold=True,color="FFFFFF")
+            for row in ws.iter_rows(min_row=2):
+                for cell in row:
+                    if cell.data_type=="f":
+                        cell.data_type="s"
+        for row in writer.sheets["仓库占比汇总"].iter_rows(min_row=2):
+            for idx in (5,6):
+                row[idx].number_format="0.00%"
+    st.download_button("导出送仓查询 Excel",buffer.getvalue(),file_name=f"实际送仓查询_{start}_{end}.xlsx",mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",key="delivery_query_export")
+
+
 def show_warehouse_capacity(db, user, containers):
     import pandas as pd
     import streamlit as st
@@ -1034,7 +1128,7 @@ def show_warehouse_capacity(db, user, containers):
             "SELECT valid_from,valid_to,payload FROM gtms_warehouse_annual_plan ORDER BY valid_from").fetchall()]
     cols = ["区域","供应商","供应商类型","原始中标占比","计划占比","产能上限"]
     records = []
-    edit, compare, warehouse_compare = st.tabs(["年度计划导入","计划与实际对比","计划与实际占比-到仓"])
+    edit, compare, warehouse_compare, delivery_query = st.tabs(["年度计划导入","计划与实际对比","计划与实际占比-到仓","计划与实际送仓查询"])
     with edit:
         st.caption("按POD区域统一分配：同一区域全部仓库共享一套中标及调整后份额，不按仓库重复累计。产能未提供时留空。")
         st.dataframe(pd.DataFrame([{"有效期开始":a,"有效期结束":b,"供应商配置数":len(rows)} for a,b,rows in periods]),hide_index=True)
@@ -1105,6 +1199,8 @@ def show_warehouse_capacity(db, user, containers):
             if not periods:
                 st.info("暂无年度计划。")
         st.caption("旧月度计划保留在原表，不自动推断年度有效期。")
+    with delivery_query:
+        show_warehouse_delivery_query(containers, periods)
     with warehouse_compare:
         show_warehouse_detail_comparison(containers, periods)
     with compare:
