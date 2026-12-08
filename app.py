@@ -48,7 +48,7 @@ import intelligent_operations
 
 # A Streamlit source update can rerun this entry point with old modules still loaded.
 for dependency, release_attribute in (
-    (monthly_capacity, "show_capacity_import"),
+    (monthly_capacity, "ALLOCATION_ALIAS_VERSION"),
     (postport_do_assignment, "read_assignments"),
     (import_data, "replace_container_table"),
     (intelligent_operations, "show_supplier_pickup_performance"),
