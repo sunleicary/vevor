@@ -17,7 +17,7 @@ from global_overview import show_global_overview, is_us_country
 from theme import apply_theme
 import auth
 # Streamlit may retain imported modules across source updates.
-if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-1":
+if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-3":
     reload(auth)
 from auth import login_gate, manage_users, change_own_password, manage_roles, permitted_modules, is_admin
 from database_backup import show_database_backup
@@ -151,7 +151,6 @@ with st.sidebar:
         "用户管理": "用户管理",
         "拖车行主数据管理": "港前港后拖车供应商管理",
         "港后LFD智能预警管理": "🧠 智能运营中心｜LFD预警与催办",
-        "港后供应商产能与计划管理": "🧠 智能运营中心｜供应商绩效与产能",
         "港后供应商绩效管理": "港后供应商KPI考核",
         "拖车行异常费用管理": "🧠 智能运营中心｜AI异常费用审核",
         "系统数据备份": "数据库备份中心",
@@ -333,23 +332,21 @@ if page == "数据管理":
             os.unlink(path)
     st.stop()
 
-CAPACITY_PAGE = "🧠 智能运营中心｜供应商绩效与产能"
+CAPACITY_PAGE = "美国港后供应商产能与计划管理"
 if page == CAPACITY_PAGE:
     with db_connect(DB) as conn:
         has_containers = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='containers'"
         ).fetchone()
     if has_containers:
-        data = read_db(os.path.getmtime(DB))
+        data = read_db("neon" if is_neon() else os.path.getmtime(DB))
         us_containers = data.loc[data["目的仓国家"].map(is_us_country)].copy()
         us_containers["区域"] = us_containers["目的仓物流区域"].fillna("").map(region)
-        us_containers = us_containers[us_containers["区域"].isin(CAPACITY_REGIONS.values())]
     else:
         us_containers = pd.DataFrame(columns=["排柜单号", "区域", "港后拖车行"])
-    show_monthly_capacity(DB, user, us_containers)
-    if not us_containers.empty:
-        with st.expander("历史供应商提柜绩效"):
-            show_supplier_pickup_performance(us_containers)
+    if not hasattr(monthly_capacity, "show_warehouse_capacity"):
+        reload(monthly_capacity)
+    monthly_capacity.show_warehouse_capacity(DB, user, us_containers)
     st.stop()
 
 if not is_neon():
