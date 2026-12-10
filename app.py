@@ -371,13 +371,12 @@ if (~valid_orders).any() or duplicate_orders.any():
                "统计按排柜单号去重；空主键记录不计入业务量。管理员可在「业务主键质量检查」查看明细。")
 df = df.loc[valid_orders].copy()
 df["排柜单号"] = order_keys.loc[df.index]
-df = df.drop_duplicates(subset=["排柜单号"], keep="last")
+df = df.drop_duplicates(subset=["排柜单号"], keep="last").copy()
 
 if page == "端到端国际物流时效分析":
     from transit_time import show_transit_time
     show_transit_time(df, region, is_us_country, include_return=True)
     st.stop()
-.copy()
 if page == "全球国际物流运营总览":
     from global_logistics_overview import show_global_logistics
     show_global_logistics(df)
