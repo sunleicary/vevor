@@ -1,0 +1,174 @@
+import re
+import pandas as pd
+import streamlit as st
+
+REGIONS = ["洛杉矶 LA/LB", "新泽西 NJ", "萨凡纳 SAV", "休斯顿 HOU", "芝加哥 CHI", "亚特兰大 ATL"]
+CHINA_PORT = re.compile(r"中国|上海|宁波|舟山|深圳|盐田|蛇口|青岛|天津|新港|厦门|广州|南沙|大连|福州|太仓|连云港|汕头|珠海|黄埔|上海港|shanghai|ningbo|zhoushan|shenzhen|yantian|shekou|qingdao|tianjin|xingang|xiamen|guangzhou|nansha|dalian|fuzhou|taicang|lianyungang|shantou|zhuhai|huangpu|china|^CN[ A-Z]{3,4}$", re.I)
+METRICS = ["全程时效", "海运时效", "港铁衔接时效", "港后时效"]
+
+def prepare(data, region_fn, us_fn):
+    z = data.loc[data["目的仓国家"].map(us_fn)].copy()
+    z["区域"] = z["目的仓物流区域"].fillna("").map(region_fn)
+    unknown = int((~z["区域"].isin(REGIONS)).sum())
+    z = z.loc[z["区域"].isin(REGIONS)].copy()
+    origin = z["始发港口"].fillna("").astype(str).str.strip()
+    z["中国起运港已识别"] = origin.map(lambda x: bool(CHINA_PORT.search(x)))
+    for field in ["ATD日期", "实际送仓时间", "卸货港ATA日期", "ATA日期"]:
+        z[field+"_dt"] = pd.to_datetime(z.get(field, pd.Series("", index=z.index)), errors="coerce", format="mixed", utc=True).dt.tz_localize(None)
+    a, b, c, d = [z[f+"_dt"] for f in ["ATD日期", "实际送仓时间", "卸货港ATA日期", "ATA日期"]]
+    rail = z["区域"].isin(REGIONS[-2:])
+    z["全程时效"] = (b-a).dt.total_seconds()/86400
+    z["海运时效"] = (c-a).dt.total_seconds()/86400
+    z["港铁衔接时效"] = ((d-c).dt.total_seconds()/86400).where(rail)
+    z["港后时效"] = (b-c.where(~rail,d)).dt.total_seconds()/86400
+    z["数据状态"] = "有效"
+    z.loc[a.isna() | b.isna(), "数据状态"] = "缺少实际出发或送仓时间"
+    z.loc[z["全程时效"].lt(0), "数据状态"] = "时间倒置"
+    if "是否退运" in z:
+        returned = z["是否退运"].fillna("").astype(str).str.strip().str.lower().isin(["是","yes","true","1","y"])
+        z.loc[returned, "数据状态"] = "退运"
+    for m in METRICS:
+        z[m] = z[m].where(z[m].ge(0))
+    return z, unknown
+
+def summary(z, metrics=METRICS):
+    rows = []
+    for name in REGIONS + ["美国合计"]:
+        x = z if name == "美国合计" else z.loc[z["区域"].eq(name)]
+        s = x["全程时效"]
+        row = {"区域":name, "有效柜量":len(x), "平均全程时效":s.mean(), "中位数":s.median(), "P90":s.quantile(.9)}
+        for m in metrics[1:]:
+            row["平均"+m] = x[m].mean()
+            row[m+"有效柜量"] = int(x[m].count())
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+def show_transit_time(data, region_fn, us_fn, include_return=False):
+    metrics = METRICS + (["送仓至还空时效", "港后完整作业时效", "全生命周期时效"] if include_return else [])
+    main_metric = "全生命周期时效" if include_return else "全程时效"
+    st.title("端到端国际物流时效分析" if include_return else "美国全链路运输时效分析")
+    st.caption(("实际还柜日期 − ATD日期" if include_return else "实际送仓时间 − ATD日期")+"；单位：天。按排柜单号统计，仅使用实际时间。")
+    required = {"排柜单号","目的仓国家","目的仓物流区域","始发港口","ATD日期","实际送仓时间"}
+    if include_return:
+        required.add("实际还柜日期")
+    if not required.issubset(data.columns):
+        st.warning("缺少字段："+ "、".join(sorted(required-set(data.columns))))
+        return
+    z, unknown = prepare(data, region_fn, us_fn)
+    if include_return:
+        returned = pd.to_datetime(z["实际还柜日期"], errors="coerce", format="mixed", utc=True).dt.tz_localize(None)
+        z["实际还柜日期_dt"] = returned
+        departure = z["ATD日期_dt"]
+        delivery = z["实际送仓时间_dt"]
+        arrival = z["卸货港ATA日期_dt"].where(~z["区域"].isin(REGIONS[-2:]), z["ATA日期_dt"])
+        z["送仓至还空时效"] = (returned-delivery).dt.total_seconds()/86400
+        z["港后完整作业时效"] = (returned-arrival).dt.total_seconds()/86400
+        z["全生命周期时效"] = (returned-departure).dt.total_seconds()/86400
+        # Date-only return records cannot establish intraday ordering.
+        date_only = z["实际还柜日期"].fillna("").astype(str).str.strip().str.fullmatch(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}(?: 00:00:00)?")
+        same_day = date_only & returned.dt.normalize().eq(delivery.dt.normalize())
+        z.loc[same_day, "送仓至还空时效"] = 0.0
+        z.loc[z["数据状态"].eq("有效") & returned.isna(), "数据状态"] = "缺少实际还柜日期"
+        z.loc[z["数据状态"].eq("有效") & (z["送仓至还空时效"].lt(0) | z["全生命周期时效"].lt(0)), "数据状态"] = "还柜时间倒置"
+        for m in metrics[4:]:
+            z[m] = z[m].where(z[m].ge(0))
+        st.caption("仅统计已送仓且已还空的有效货柜；日期型还柜记录与送仓同日时，送仓至还空按0天计。")
+    st.caption(f"六区业务记录 {len(z):,}；美国其他或未识别区域 {unknown:,}（不纳入六区合计）。")
+    scope = st.radio("起运港范围", ["已识别中国起运港","全部起运港（含未识别）"], horizontal=True)
+    st.caption(f"未识别为中国起运港：{int((~z['中国起运港已识别']).sum()):,} 柜。识别基于始发港口名称及常见中国港口代码。")
+    if scope == "已识别中国起运港":
+        z = z.loc[z["中国起运港已识别"]].copy()
+    basis_options = ["实际还柜月份","实际送仓月份","ATD出发月份"] if include_return else ["实际送仓月份","ATD出发月份"]
+    basis = st.radio("统计月份口径", basis_options, horizontal=True, key="transit_basis_"+str(include_return))
+    field = {"实际还柜月份":"实际还柜日期_dt","实际送仓月份":"实际送仓时间_dt","ATD出发月份":"ATD日期_dt"}[basis]
+    z["月份"] = z[field].dt.strftime("%Y-%m")
+    months = sorted(z["月份"].dropna().unique())
+    if not months:
+        st.info("当前范围无可统计日期，请检查台账或起运港识别范围。")
+        return
+    a,b = st.columns(2)
+    start = a.selectbox("开始月份",months,index=0)
+    end = b.selectbox("结束月份",months,index=len(months)-1)
+    if start > end:
+        st.warning("开始月份不得晚于结束月份。")
+        return
+    for f in ["始发港口","船公司","港后拖车行","实际送货仓"]:
+        if f in z:
+            options = sorted(z[f].dropna().astype(str).unique())
+            chosen = st.multiselect(f, [v for v in options if v.strip()], key="transit_"+str(include_return)+f)
+            if chosen:
+                z = z.loc[z[f].astype(str).isin(chosen)]
+    period = z.loc[z["月份"].between(start,end)].copy()
+    valid = period.loc[period["数据状态"].eq("有效")].copy()
+    st.caption(f"当前筛选范围日期缺失（无法归月）：{int(z['月份'].isna().sum()):,} 柜；期间无效或未完成：{len(period)-len(valid):,} 柜。")
+    a,b,c = st.columns(3)
+    a.metric("有效柜量",f"{len(valid):,}")
+    b.metric("平均"+main_metric,f"{valid[main_metric].mean():.1f} 天" if len(valid) else "—")
+    c.metric("期间有效记录占比",f"{len(valid)/len(period):.1%}" if len(period) else "—")
+    tabs = st.tabs(["区域总览","月度分析","分段时效","线路分析","货柜明细"])
+    report = summary(valid, metrics)
+    if include_return:
+        for i, name in enumerate(REGIONS + ["美国合计"]):
+            sample = valid if name == "美国合计" else valid.loc[valid["区域"].eq(name)]
+            report.loc[i, "全生命周期中位数"] = sample[main_metric].median()
+            report.loc[i, "全生命周期P90"] = sample[main_metric].quantile(.9)
+    month_index = pd.period_range(start,end,freq="M").astype(str)
+    monthly = valid.pivot_table(index="月份",columns="区域",values=main_metric,aggfunc="mean").reindex(index=month_index,columns=REGIONS)
+    monthly["美国合计"] = valid.groupby("月份")[main_metric].mean()
+    counts = valid.groupby(["月份","区域"]).size().unstack().reindex(index=month_index,columns=REGIONS).fillna(0).astype(int)
+    counts["美国合计"] = counts.sum(axis=1)
+    monthly.index.name = counts.index.name = "月份"
+    with tabs[0]:
+        if include_return:
+            columns = {
+                "区域": "区域",
+                "有效柜量": "有效柜量",
+                "平均全程时效": "平均全程时效（不含还空）",
+                "平均全生命周期时效": "平均全程时效（含还空）",
+                "平均港后完整作业时效": "平均港后完整作业时效（含还空）",
+                "平均港后时效": "平均港后送仓时效",
+            }
+            st.caption("时效单位：天；有效柜量为已送仓且已还空的有效货柜数，各分段仅使用对应时间有效的记录。")
+            st.dataframe(report[list(columns)].rename(columns=columns).round(1),hide_index=True,use_container_width=True)
+        else:
+            st.dataframe(report.iloc[:,:5].round(1),hide_index=True,use_container_width=True)
+    with tabs[1]:
+        st.caption("沿用当前月份口径及筛选条件；仅统计已完成送仓及还空的有效货柜（含还空版本）。时效单位：天。")
+        sections = [("端到端全程时效分析（不含还空）", "全程时效", "实际送仓时间 − ATD日期", "delivery")]
+        if include_return:
+            sections.append(("端到端全程时效分析（含还空）", "全生命周期时效", "实际还柜日期 − ATD日期", "lifecycle"))
+        sections.append(("港后送仓时效分析", "港后时效", "实际送仓时间 − 美国卸货港ATA（海港区域）或铁路站ATA（CHI/ATL）", "postport"))
+        if include_return:
+            sections += [("港后全程时效分析（含还空）", "港后完整作业时效", "实际还柜日期 − 港口/铁路站ATA", "postport_return"),
+                         ("港后还空时效分析", "送仓至还空时效", "实际还柜日期 − 实际送仓时间", "return")]
+        for title, metric, formula, slug in sections:
+            st.subheader(title)
+            st.caption(formula)
+            values = valid.pivot_table(index="月份",columns="区域",values=metric,aggfunc="mean").reindex(index=month_index,columns=REGIONS)
+            values["美国合计"] = valid.groupby("月份")[metric].mean()
+            samples = valid.groupby(["月份","区域"])[metric].count().unstack().reindex(index=month_index,columns=REGIONS).fillna(0).astype(int)
+            samples["美国合计"] = samples.sum(axis=1)
+            values.index.name = samples.index.name = "月份"
+            st.dataframe(values.round(1),use_container_width=True)
+            if values.notna().any().any():
+                st.line_chart(values)
+            with st.expander("查看有效柜量"):
+                st.dataframe(samples,use_container_width=True)
+            st.download_button("导出"+title+" CSV",values.round(1).to_csv().encode("utf-8-sig"),slug+"_monthly.csv","text/csv",key="transit_monthly_"+slug+str(include_return))
+    with tabs[2]:
+        st.caption("分段仅统计对应实际时间有效的已送仓柜；各段样本量可能不同。铁路到站使用ATA日期。")
+        st.dataframe(report.drop(columns=["平均全程时效","中位数","P90"]).round(1),hide_index=True,use_container_width=True)
+    with tabs[3]:
+        fields = ["始发港口","区域"] + (["卸货港"] if "卸货港" in valid else [])
+        routes = valid.groupby(fields,dropna=False)[main_metric].agg(["count","mean","median"]).reset_index().rename(columns={"count":"有效柜量","mean":"平均时效","median":"中位数"})
+        st.dataframe(routes.round(1),hide_index=True,use_container_width=True)
+    with tabs[4]:
+        region = st.selectbox("明细区域",["全部区域"]+REGIONS)
+        status = st.selectbox("明细状态",["有效","全部期间记录","无效或未完成"])
+        detail = period if status == "全部期间记录" else (valid if status == "有效" else period.loc[~period["数据状态"].eq("有效")])
+        if region != "全部区域":
+            detail = detail.loc[detail["区域"].eq(region)]
+        fields = ["排柜单号","箱号","区域","始发港口","卸货港","船公司","港后拖车行","实际送货仓","ATD日期","卸货港ATA日期","ATA日期","实际送仓时间","月份","数据状态"]+(["实际还柜日期"] if include_return else [])+metrics
+        st.dataframe(detail[[f for f in fields if f in detail]].round(1),hide_index=True,use_container_width=True)
+        st.download_button("导出货柜明细 CSV",detail.to_csv(index=False).encode("utf-8-sig"),"transit_return_detail.csv" if include_return else "transit_detail.csv","text/csv")
+    st.download_button("导出月度平均时效 CSV",monthly.round(1).to_csv().encode("utf-8-sig"),"transit_return_monthly.csv" if include_return else "transit_monthly.csv","text/csv")
