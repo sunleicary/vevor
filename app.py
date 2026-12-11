@@ -374,8 +374,11 @@ df["排柜单号"] = order_keys.loc[df.index]
 df = df.drop_duplicates(subset=["排柜单号"], keep="last").copy()
 
 if page == "端到端国际物流时效分析":
-    from transit_time import show_transit_time
-    show_transit_time(df, region, is_us_country, include_return=True)
+    import transit_time
+    from importlib import reload as reload_transit_module
+    if getattr(transit_time, "TRANSIT_SCHEMA_VERSION", None) != "2026.12.10-quarterly-1":
+        reload_transit_module(transit_time)
+    transit_time.show_transit_time(df, region, is_us_country, include_return=True)
     st.stop()
 if page == "全球国际物流运营总览":
     from global_logistics_overview import show_global_logistics
