@@ -2,6 +2,8 @@ import re
 import pandas as pd
 import streamlit as st
 
+TRANSIT_SCHEMA_VERSION = "2026.12.10-quarterly-1"
+
 REGIONS = ["洛杉矶 LA/LB", "新泽西 NJ", "萨凡纳 SAV", "休斯顿 HOU", "芝加哥 CHI", "亚特兰大 ATL"]
 CHINA_PORT = re.compile(r"中国|上海|宁波|舟山|深圳|盐田|蛇口|青岛|天津|新港|厦门|广州|南沙|大连|福州|太仓|连云港|汕头|珠海|黄埔|上海港|shanghai|ningbo|zhoushan|shenzhen|yantian|shekou|qingdao|tianjin|xingang|xiamen|guangzhou|nansha|dalian|fuzhou|taicang|lianyungang|shantou|zhuhai|huangpu|china|^CN[ A-Z]{3,4}$", re.I)
 METRICS = ["全程时效", "海运时效", "港铁衔接时效", "港后时效"]
@@ -105,7 +107,7 @@ def show_transit_time(data, region_fn, us_fn, include_return=False):
     a.metric("有效柜量",f"{len(valid):,}")
     b.metric("平均"+main_metric,f"{valid[main_metric].mean():.1f} 天" if len(valid) else "—")
     c.metric("期间有效记录占比",f"{len(valid)/len(period):.1%}" if len(period) else "—")
-    tabs = st.tabs(["区域总览","月度分析","分段时效","线路分析","货柜明细"])
+    tabs = st.tabs(["区域总览","月度分析","季度分析","分段时效","线路分析","货柜明细"])
     report = summary(valid, metrics)
     if include_return:
         for i, name in enumerate(REGIONS + ["美国合计"]):
@@ -156,13 +158,37 @@ def show_transit_time(data, region_fn, us_fn, include_return=False):
                 st.dataframe(samples,use_container_width=True)
             st.download_button("导出"+title+" CSV",values.round(1).to_csv().encode("utf-8-sig"),slug+"_monthly.csv","text/csv",key="transit_monthly_"+slug+str(include_return))
     with tabs[2]:
+        st.subheader("美国六区港后时效月度及季度汇总")
+        st.caption("美国合计为六区有效货柜逐柜加权平均（天/柜），不是六区平均值相加；累计时效另列为柜·天。沿用当前统计月份口径和筛选条件，季度按自然季度汇总，仅包含所选月份。")
+        qdata = valid.copy()
+        qdata["季度"] = pd.PeriodIndex(qdata["月份"], freq="M").asfreq("Q").astype(str)
+        quarter_index = pd.period_range(start, end, freq="M").asfreq("Q").unique().astype(str)
+        quarter_metrics = [("港后送仓时效", "港后时效", "postport")]
+        if include_return:
+            quarter_metrics += [("港后全程时效（含还空）", "港后完整作业时效", "postport_return"), ("港后还空时效", "送仓至还空时效", "return")]
+        for title, metric, slug in quarter_metrics:
+            st.subheader(title)
+            for period_name, idx in [("月份", month_index), ("季度", quarter_index)]:
+                st.markdown("**"+("月度" if period_name=="月份" else "季度")+"汇总**")
+                grouped = qdata.groupby(period_name)[metric]
+                values = qdata.pivot_table(index=period_name, columns="区域", values=metric, aggfunc="mean").reindex(index=idx, columns=REGIONS)
+                values["美国合计（平均天数）"] = grouped.mean()
+                values["美国合计（有效柜量）"] = grouped.count().reindex(idx, fill_value=0).astype(int)
+                values["美国合计（累计柜·天）"] = grouped.sum(min_count=1)
+                values.index.name = period_name
+                st.dataframe(values.round(1), use_container_width=True)
+                trend = values[REGIONS+["美国合计（平均天数）"]]
+                if trend.notna().any().any():
+                    st.line_chart(trend)
+                st.download_button("导出"+title+period_name+"汇总 CSV", values.round(1).to_csv().encode("utf-8-sig"), slug+"_"+("monthly" if period_name=="月份" else "quarterly")+"_summary.csv", "text/csv", key="transit_summary_"+slug+period_name+str(include_return))
+    with tabs[3]:
         st.caption("分段仅统计对应实际时间有效的已送仓柜；各段样本量可能不同。铁路到站使用ATA日期。")
         st.dataframe(report.drop(columns=["平均全程时效","中位数","P90"]).round(1),hide_index=True,use_container_width=True)
-    with tabs[3]:
+    with tabs[4]:
         fields = ["始发港口","区域"] + (["卸货港"] if "卸货港" in valid else [])
         routes = valid.groupby(fields,dropna=False)[main_metric].agg(["count","mean","median"]).reset_index().rename(columns={"count":"有效柜量","mean":"平均时效","median":"中位数"})
         st.dataframe(routes.round(1),hide_index=True,use_container_width=True)
-    with tabs[4]:
+    with tabs[5]:
         region = st.selectbox("明细区域",["全部区域"]+REGIONS)
         status = st.selectbox("明细状态",["有效","全部期间记录","无效或未完成"])
         detail = period if status == "全部期间记录" else (valid if status == "有效" else period.loc[~period["数据状态"].eq("有效")])
