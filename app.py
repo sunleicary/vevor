@@ -464,17 +464,66 @@ with st.sidebar:
     if st.session_state.get("gtms_filter_supplier") not in supplier_choices:
         st.session_state["gtms_filter_supplier"] = supplier_choices[0]
     selected_supplier = st.selectbox("港后拖车商", supplier_choices, key="gtms_filter_supplier")
-    eta_enabled = st.checkbox("启用 ETA 范围筛选", value=True, key="gtms_filter_eta_enabled")
-    eta_range = None
-    if eta_enabled:
-        today_filter = date.today()
-        if page in ARRIVAL_PAGES:
-            default_eta_range = default_arrival_eta_range(today_filter)
-            eta_range_key = "gtms_arrival_eta_range_"+country_scope.lower()
-        else:
-            default_eta_range = (today_filter - timedelta(days=14), today_filter + timedelta(days=14))
-            eta_range_key = "gtms_filter_eta_range"
-        eta_range = st.date_input("ETA范围（含起止日）", value=default_eta_range, key=eta_range_key)
+    if module != "港后运营工作台-美国":
+        eta_enabled = st.checkbox("启用 ETA 范围筛选", value=True, key="gtms_filter_eta_enabled")
+        eta_range = None
+        if eta_enabled:
+            today_filter = date.today()
+            if page in ARRIVAL_PAGES:
+                default_eta_range = default_arrival_eta_range(today_filter)
+                eta_range_key = "gtms_arrival_eta_range_"+country_scope.lower()
+            else:
+                default_eta_range = (today_filter - timedelta(days=14), today_filter + timedelta(days=14))
+                eta_range_key = "gtms_filter_eta_range"
+            eta_range = st.date_input("ETA范围（含起止日）", value=default_eta_range, key=eta_range_key)
+
+if module == "港后运营工作台-美国":
+    today_filter = date.today()
+    nav_col, date_col = st.columns([7, 3], vertical_alignment="center")
+    with nav_col:
+        if page == "运营总览":
+            overview_region_index = st.radio("运营区域视图", list(range(7)),
+                format_func=lambda i: ["全美总览", "新泽西 NJ", "萨凡纳 SAV", "洛杉矶 LA/LB",
+                    "休斯顿 HOU", "芝加哥 CHI", "亚特兰大 ATL"][i],
+                horizontal=True, label_visibility="collapsed", key="gtms_overview_region")
+    with date_col:
+        with st.container(key="gtms_eta_toolbar"):
+            st.markdown("""<style>
+            .st-key-gtms_eta_toolbar [data-testid="stPopover"] button {
+                border:1px solid #cbd5e1!important;border-radius:9px!important;
+                background:#ffffff!important;color:#243b53!important;
+                min-height:36px!important;padding:5px 10px!important;
+                box-shadow:0 1px 2px rgba(15,23,42,.06)!important;
+            }
+            .st-key-gtms_eta_toolbar [data-testid="stPopover"] button p {
+                font-size:12px!important;font-weight:550!important;
+                font-variant-numeric:tabular-nums;white-space:nowrap;
+            }
+            .st-key-gtms_eta_toolbar [data-testid="stPopover"] button:hover {
+                border-color:#0071e3!important;background:#f5f9ff!important;
+            }
+            </style>""", unsafe_allow_html=True)
+            default_range = (today_filter - timedelta(days=14), today_filter + timedelta(days=14))
+            current_range = st.session_state.get("gtms_us_workbench_eta_range", default_range)
+            current_enabled = st.session_state.get("gtms_us_workbench_eta_enabled", True)
+            date_label = ("ETA  ·  " + current_range[0].strftime("%Y/%m/%d") + " – " +
+                          current_range[1].strftime("%Y/%m/%d")) if current_enabled and len(current_range) == 2 else (
+                          "ETA · 请选择日期" if current_enabled else "ETA · 全部日期")
+            with st.popover(date_label, icon=":material/calendar_month:", use_container_width=True):
+                st.markdown("**统计周期**")
+                def set_eta_period(days_before, days_after):
+                    st.session_state["gtms_us_workbench_eta_enabled"] = True
+                    st.session_state["gtms_us_workbench_eta_range"] = (
+                        today_filter - timedelta(days=days_before),
+                        today_filter + timedelta(days=days_after))
+                p1, p2 = st.columns(2)
+                p1.button("前后14天", key="eta_reset_14", on_click=set_eta_period, args=(14,14), use_container_width=True)
+                p2.button("最近30天", key="eta_recent_30", on_click=set_eta_period, args=(29,0), use_container_width=True)
+                eta_enabled = st.checkbox("启用日期筛选", value=True, key="gtms_us_workbench_eta_enabled")
+                eta_range = st.date_input("自定义日期范围",
+                    value=default_range, format="YYYY/MM/DD",
+                    key="gtms_us_workbench_eta_range", disabled=not eta_enabled)
+                st.caption("含起止日 · ETA日期 → 预计卸柜 → ETA（计算）")
 # Apply geographic scope first, then supplier and inclusive ETA.
 df = scope.copy()
 if selected_supplier not in ("美国所有拖车商", "全部拖车商"):
@@ -544,10 +593,10 @@ elif page == "全美港后供应商总览":
     show_supplier_overview(df, grid)
 elif page == "运营总览":
     names = [None, "新泽西 NJ", "萨凡纳 SAV", "洛杉矶 LA/LB", "休斯顿 HOU", "芝加哥 CHI", "亚特兰大 ATL"]
-    tabs = st.tabs(["🇺🇸 全美总览", "🗽 新泽西 NJ", "🚢 萨凡纳 SAV", "⚓ 洛杉矶 LA/LB",
-                    "🚛 休斯顿 HOU", "🚆 芝加哥 CHI", "🏭 亚特兰大 ATL"])
-    for i, (tab, name) in enumerate(zip(tabs, names)):
-        with tab:
+    for i, name in enumerate(names):
+        if i != overview_region_index:
+            continue
+        with st.container():
             z = q if name is None else q[q["区域"] == name]
             st.subheader(name or "美国港后运营总览")
             code = next((code for code, label in CAPACITY_REGIONS.items() if label == name), None)
