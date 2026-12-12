@@ -14,42 +14,75 @@ def dt(df,col):
 def export(df,key,name):
     st.download_button("导出全部结果CSV",df.to_csv(index=False).encode("utf-8-sig"),file_name=name,mime="text/csv",key=key)
 
+LFD_SCHEMA_VERSION = 2
+
 def show_intelligent_lfd(df):
-    st.title("🚨 智能LFD预警与自动催办")
-    st.caption("根据已导入数据预警，非实时码头信息；催办内容仅供复制，不会自动发送。")
-    x=vendors(df)
-    if x.empty:
-        st.info("暂无已分配港后拖车商的海柜。");return
-    regions=sorted(x["区域"].dropna().unique())
-    region=st.selectbox("区域",["全部"]+list(regions),key="int_lfd_region")
-    if region!="全部":x=x[x["区域"].eq(region)]
-    supplier=st.selectbox("港后拖车商",["全部"]+sorted(x["港后拖车行"].unique()),key="int_lfd_supplier")
-    if supplier!="全部":x=x[x["港后拖车行"].eq(supplier)]
-    lfd=dt(x,"LFD").dt.normalize()
-    pickup=dt(x,"进口实际提箱时间")
-    days=(lfd-pd.Timestamp(date.today())).dt.days
-    x=x.copy()
-    x["距LFD天数"]=days
-    x["预警"]="正常或已提柜"
-    pending=pickup.isna()
-    x.loc[pending & lfd.isna(),"预警"]="缺少LFD"
-    x.loc[pending & days.lt(0),"预警"]="超期待核实"
-    x.loc[pending & days.eq(0),"预警"]="今日到期"
-    x.loc[pending & days.eq(1),"预警"]="未来24-48小时"
-    x.loc[pending & days.between(2,3),"预警"]="未来48-72小时"
-    risk=x[x["预警"].ne("正常或已提柜")].copy()
-    labels=["超期待核实","今日到期","未来24-48小时","未来48-72小时","缺少LFD"]
-    for col,label in zip(st.columns(5),labels):
-        col.metric(label,int(risk["预警"].eq(label).sum()))
-    risk["_priority"]=risk["预警"].map({v:i for i,v in enumerate(labels)})
-    risk=risk.sort_values(["_priority","距LFD天数"],na_position="last")
-    columns=[c for c in ["排柜单号","箱号","区域","港后拖车行","LFD","距LFD天数","预警"] if c in risk]
-    st.dataframe(risk[columns],hide_index=True,use_container_width=True)
-    export(risk[columns],"int_lfd_csv","智能LFD预警.csv")
-    if not risk.empty:
-        order=st.selectbox("生成催办内容（排柜单号）",risk["排柜单号"].astype(str).tolist(),key="int_lfd_order")
-        row=risk.loc[risk["排柜单号"].astype(str).eq(order)].iloc[0]
-        st.text_area("催办内容",f"您好，请核实海柜 {row.get('箱号','')}（排柜单号 {order}），LFD：{row.get('LFD','')}，风险：{row['预警']}。请反馈码头状态、预约和提柜计划，谢谢。",height=110)
+    st.title("智能LFD预警与自动催办")
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+    st.caption(f"全美风险扫描 · {today}（美东日期）· 基于已导入台账，非实时码头状态；不受ETA筛选限制。")
+    x = df.copy()
+    def parsed(col):
+        return pd.to_datetime(x.get(col,pd.Series("",index=x.index)),errors="coerce",format="mixed").dt.normalize()
+    if "LFD" not in x or "进口实际提箱时间" not in x:
+        st.error("缺少LFD或实际提箱字段，无法诊断。")
+        return
+    lfd = parsed("LFD")
+    completed = pd.concat([parsed(c).notna() for c in ["进口实际提箱时间","实际送仓时间","实际到海外仓日期","实际还柜日期"]],axis=1).any(axis=1)
+    x = x.loc[~completed].copy()
+    x["距LFD天数"] = (lfd.loc[x.index]-pd.Timestamp(today)).dt.days.astype("Int64")
+    x["港后拖车行"] = x["港后拖车行"].fillna("").astype(str).str.strip()
+    x.loc[x["港后拖车行"].str.casefold().isin(["","nan","none","null"]),"港后拖车行"] = "未分配/未记录"
+    days = x["距LFD天数"]
+    x["预警"] = "正常"
+    x.loc[days.isna(),"预警"] = "缺少LFD"
+    x.loc[days.lt(0).fillna(False),"预警"] = "已超期/待核实"
+    x.loc[days.eq(0).fillna(False),"预警"] = "今日到期"
+    x.loc[days.between(1,3).fillna(False),"预警"] = "未来1–3天"
+    labels = ["已超期/待核实","今日到期","未来1–3天","缺少LFD"]
+    risk = x[x["预警"].isin(labels)].copy()
+    urgent = risk[risk["预警"].isin(labels[:3])]
+    overdue = risk[risk["预警"].eq(labels[0])]
+    regions = ["新泽西 NJ","萨凡纳 SAV","洛杉矶 LA/LB","休斯顿 HOU","芝加哥 CHI","亚特兰大 ATL"]
+    regions += sorted(set(x["区域"].dropna())-set(regions))
+    summary = pd.crosstab(risk["区域"],risk["预警"]).reindex(index=regions,columns=labels,fill_value=0)
+    summary["待处理风险"] = summary[labels[:3]].sum(axis=1)
+    summary = summary.sort_values(["已超期/待核实","今日到期","未来1–3天"],ascending=False,kind="stable")
+    if not urgent.empty:
+        st.error("风险区域："+ "；".join(f"{r}（超期 {int(v[labels[0]])}、今日 {int(v[labels[1]])}、未来1–3天 {int(v[labels[2]])} 柜）" for r,v in summary.iterrows() if v["待处理风险"]>0))
+    else:
+        st.info("当前台账未发现有明确LFD的超期或未来3天风险；不代表码头实时无风险。")
+    if summary[labels[3]].sum():
+        st.warning(f"另有 {int(summary[labels[3]].sum()):,} 柜缺少LFD，无法判断超期风险。")
+    for col,label in zip(st.columns(4),labels):
+        col.metric(label,f"{int(risk['预警'].eq(label).sum()):,}")
+    st.subheader("区域风险诊断")
+    st.dataframe(summary.reset_index(),hide_index=True,use_container_width=True)
+    st.subheader("优先催办供应商")
+    if not urgent.empty:
+        suppliers = pd.crosstab([urgent["区域"],urgent["港后拖车行"]],urgent["预警"]).reindex(columns=labels[:3],fill_value=0)
+        suppliers["合计"] = suppliers.sum(axis=1)
+        st.dataframe(suppliers.sort_values(labels[:3],ascending=False).reset_index(),hide_index=True,use_container_width=True)
+    else:
+        st.caption("暂无明确到期风险供应商。")
+    st.subheader("风险货柜与批量催办")
+    a,b,c = st.columns([1,1,1])
+    region = a.selectbox("区域",["全部"]+regions,key="int_lfd_region_v2")
+    detail = risk if region=="全部" else risk[risk["区域"].eq(region)]
+    supplier = b.selectbox("港后拖车商",["全部"]+sorted(detail["港后拖车行"].unique()),key="int_lfd_supplier_v2")
+    if supplier!="全部": detail=detail[detail["港后拖车行"].eq(supplier)]
+    status = c.selectbox("风险等级",["全部"]+labels,key="int_lfd_status_v2")
+    if status!="全部": detail=detail[detail["预警"].eq(status)]
+    detail=detail.assign(_priority=detail["预警"].map({v:i for i,v in enumerate(labels)})).sort_values(["_priority","距LFD天数"],na_position="last")
+    columns=[c for c in ["排柜单号","箱号","区域","港后拖车行","LFD","距LFD天数","预警"] if c in detail]
+    st.dataframe(detail[columns],hide_index=True,use_container_width=True)
+    export(detail[columns],"int_lfd_csv","智能LFD预警.csv")
+    if supplier!="全部" and not detail.empty:
+        lines=[f"{row.get('箱号','')} / {row.get('排柜单号','')} | LFD {row.get('LFD','')} | {row['预警']}" for _,row in detail.iterrows()]
+        message=f"{supplier} 您好，请优先核实以下 {len(lines)} 柜的码头可提状态、最新LFD、提柜预约及预计提柜时间，并反馈异常原因：\\n"+"\\n".join(lines)
+        st.text_area("批量催办内容（复制发送）",message,height=220,key="int_lfd_message_"+str(region)+str(supplier)+str(status)+str(today)+str(hash(message)))
+    st.caption("超期指台账LFD早于美东今日且无已提柜或后续送仓/还空记录；需核实最新LFD及实际提柜，不能直接认定产生费用。催办内容不会自动发送。")
 
 def show_ai_fee_review(df):
     st.title("🧾 AI异常费用审核")
