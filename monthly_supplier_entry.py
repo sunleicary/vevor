@@ -91,6 +91,12 @@ def parse_workbook(payload, month):
     book.close()
     return rows, counts
 
+@st.cache_data(ttl=7200, show_spinner=False, max_entries=4)
+def cached_business_rows(month, imported_at):
+    from kpi_archive import business_rows
+    with connect() as conn:
+        return business_rows(conn, month, SHEETS)
+
 def show_monthly_supplier_entry(df, user):
     st.title("港后供应商 KPI 考核｜全球原始数据核对")
     st.caption("原始文件由系统管理统一导入；本页面仅负责五项业务考核，送仓时效统计排除排柜单号为空的记录。")
@@ -107,107 +113,71 @@ def show_monthly_supplier_entry(df, user):
     selected = st.selectbox("已导入考核月份", batches["month"].tolist(), key="kpi_global_saved_month")
     batch = batches[batches["month"].eq(selected)].iloc[0]
     st.caption(f"来源文件：{batch['source_file']}｜总记录数：{int(batch['row_count']):,}")
-    if is_neon():
-        # Neon: fetch only distinct filter options and five aggregate rows.
-        # No whole-month JSON payload transfer on filter changes.
-        with connect() as conn:
-            suppliers = neon_kpi.options(conn, selected)
-        supplier_options = ["全部供应商"] + sorted(v for v in suppliers if v)
-        if "" in suppliers:
-            supplier_options.append("未填写港后拖车行")
-        st.markdown("### 考核范围")
-        st.caption("先选择港后拖车供应商，再选择该供应商覆盖的美国区域。默认统计美国全区域。")
-        filter_supplier_col, filter_region_col = st.columns(2, gap="large")
-        with filter_supplier_col:
-            selected_supplier = st.selectbox(
-                "① 港后拖车供应商", supplier_options, key="kpi_global_supplier")
-        supplier_value = (None if selected_supplier == "全部供应商"
-                          else "" if selected_supplier == "未填写港后拖车行"
-                          else selected_supplier)
-        with connect() as conn:
-            regions = neon_kpi.region_options(conn, selected, supplier_value)
-        region_options = ["美国全区域"] + sorted(v for v in regions if v)
-        if "" in regions:
-            region_options.append("未填写区域")
-        region_key = "kpi_global_us_region"
-        if st.session_state.get(region_key) not in region_options:
-            st.session_state[region_key] = "美国全区域"
-        with filter_region_col:
-            selected_region = st.selectbox(
-                "② 美国目的仓物流区域", region_options, key=region_key)
-        region_value = (None if selected_region == "美国全区域"
-                        else "" if selected_region == "未填写区域"
-                        else selected_region)
-        with connect() as conn:
-            summary, warnings = neon_kpi.summary(conn, selected, supplier_value, region_value)
+    raw = cached_business_rows(selected, str(batch["imported_at"]))
+    # Apply the same rule to records imported before this release.
+    if not raw.empty:
+        mask = raw["metric"].eq("送仓时效")
+        if mask.any():
+            valid = raw.loc[mask, "payload"].map(
+                lambda p: bool(str(json.loads(p).get("排柜单号", "")).strip()))
+            raw = raw.loc[~mask | raw.index.isin(valid.index[valid])].copy()
+    # Scope this dashboard to US records and region by 目的仓物流区域.
+    # Supplier attribution must come exclusively from 港后拖车行.
+    if not raw.empty:
+        raw = raw.copy()
+        payloads = raw["payload"].map(json.loads)
+        raw["_country"] = payloads.map(
+            lambda p: str(p.get("目的仓国家", "") or "").strip().upper())
+        raw["_region"] = payloads.map(
+            lambda p: str(p.get("目的仓物流区域", "") or "").strip())
+        raw["_supplier"] = payloads.map(
+            lambda p: str(p.get("港后拖车行", "") or "").strip())
+        us_names = {"美国", "US", "USA", "AMERICA",
+                    "UNITED STATES", "UNITED STATES OF AMERICA"}
+        raw = raw.loc[raw["_country"].isin(us_names)].copy()
     else:
-        with connect() as conn:
-            from kpi_archive import business_rows
-            raw = business_rows(conn, selected, SHEETS)
-        # Apply the same rule to records imported before this release.
-        if not raw.empty:
-            mask = raw["metric"].eq("送仓时效")
-            if mask.any():
-                valid = raw.loc[mask, "payload"].map(
-                    lambda p: bool(str(json.loads(p).get("排柜单号", "")).strip()))
-                raw = raw.loc[~mask | raw.index.isin(valid.index[valid])].copy()
-        # Scope this dashboard to US records and region by 目的仓物流区域.
-        # Supplier attribution must come exclusively from 港后拖车行.
-        if not raw.empty:
-            raw = raw.copy()
-            payloads = raw["payload"].map(json.loads)
-            raw["_country"] = payloads.map(
-                lambda p: str(p.get("目的仓国家", "") or "").strip().upper())
-            raw["_region"] = payloads.map(
-                lambda p: str(p.get("目的仓物流区域", "") or "").strip())
-            raw["_supplier"] = payloads.map(
-                lambda p: str(p.get("港后拖车行", "") or "").strip())
-            us_names = {"美国", "US", "USA", "AMERICA",
-                        "UNITED STATES", "UNITED STATES OF AMERICA"}
-            raw = raw.loc[raw["_country"].isin(us_names)].copy()
-        else:
-            raw = raw.copy()
-            for column in ("_country", "_region", "_supplier"):
-                raw[column] = pd.Series(dtype=str)
+        raw = raw.copy()
+        for column in ("_country", "_region", "_supplier"):
+            raw[column] = pd.Series(dtype=str)
 
-        st.markdown("### 考核范围")
-        st.caption("先选择港后拖车供应商，再选择该供应商覆盖的美国区域。默认统计美国全区域。")
-        suppliers = sorted(v for v in raw["_supplier"].unique() if v)
-        supplier_options = ["全部供应商"] + suppliers
-        if raw["_supplier"].eq("").any():
-            supplier_options.append("未填写港后拖车行")
+    st.markdown("### 考核范围")
+    st.caption("先选择港后拖车供应商，再选择该供应商覆盖的美国区域。默认统计美国全区域。")
+    suppliers = sorted(v for v in raw["_supplier"].unique() if v)
+    supplier_options = ["全部供应商"] + suppliers
+    if raw["_supplier"].eq("").any():
+        supplier_options.append("未填写港后拖车行")
 
-        filter_supplier_col, filter_region_col = st.columns(2, gap="large")
-        with filter_supplier_col:
-            selected_supplier = st.selectbox(
-                "① 港后拖车供应商", supplier_options, key="kpi_global_supplier")
-        if selected_supplier == "未填写港后拖车行":
-            supplier_raw = raw.loc[raw["_supplier"].eq("")].copy()
-        elif selected_supplier == "全部供应商":
-            supplier_raw = raw
-        else:
-            supplier_raw = raw.loc[raw["_supplier"].eq(selected_supplier)].copy()
+    filter_supplier_col, filter_region_col = st.columns(2, gap="large")
+    with filter_supplier_col:
+        selected_supplier = st.selectbox(
+            "① 港后拖车供应商", supplier_options, key="kpi_global_supplier")
+    if selected_supplier == "未填写港后拖车行":
+        supplier_raw = raw.loc[raw["_supplier"].eq("")].copy()
+    elif selected_supplier == "全部供应商":
+        supplier_raw = raw
+    else:
+        supplier_raw = raw.loc[raw["_supplier"].eq(selected_supplier)].copy()
 
-        region_options = ["美国全区域"] + sorted(
-            v for v in supplier_raw["_region"].unique() if v)
-        if supplier_raw["_region"].eq("").any():
-            region_options.append("未填写区域")
-        # Clear a stale region when changing suppliers, so the widget always has
-        # a valid selection for the newly chosen supplier.
-        region_key = "kpi_global_us_region"
-        if st.session_state.get(region_key) not in region_options:
-            st.session_state[region_key] = "美国全区域"
-        with filter_region_col:
-            selected_region = st.selectbox(
-                "② 美国目的仓物流区域", region_options, key=region_key)
-        if selected_region == "美国全区域":
-            visible_raw = supplier_raw
-        elif selected_region == "未填写区域":
-            visible_raw = supplier_raw.loc[supplier_raw["_region"].eq("")].copy()
-        else:
-            visible_raw = supplier_raw.loc[
-                supplier_raw["_region"].eq(selected_region)].copy()
-        summary, warnings = summarize(visible_raw)
+    region_options = ["美国全区域"] + sorted(
+        v for v in supplier_raw["_region"].unique() if v)
+    if supplier_raw["_region"].eq("").any():
+        region_options.append("未填写区域")
+    # Clear a stale region when changing suppliers, so the widget always has
+    # a valid selection for the newly chosen supplier.
+    region_key = "kpi_global_us_region"
+    if st.session_state.get(region_key) not in region_options:
+        st.session_state[region_key] = "美国全区域"
+    with filter_region_col:
+        selected_region = st.selectbox(
+            "② 美国目的仓物流区域", region_options, key=region_key)
+    if selected_region == "美国全区域":
+        visible_raw = supplier_raw
+    elif selected_region == "未填写区域":
+        visible_raw = supplier_raw.loc[supplier_raw["_region"].eq("")].copy()
+    else:
+        visible_raw = supplier_raw.loc[
+            supplier_raw["_region"].eq(selected_region)].copy()
+    summary, warnings = summarize(visible_raw)
     st.markdown("### 五项考核指标汇总")
     st.caption(f"考核月份：{selected}　｜　供应商：{selected_supplier}　｜　区域：{selected_region}")
     # Top-line operational scorecards: each metric is calculated independently
@@ -239,14 +209,7 @@ def show_monthly_supplier_entry(df, user):
         with tab:
             total = int(summary.loc[
                 summary["指标"].eq(metric), "考核期间总记录数"].iloc[0])
-            if is_neon():
-                # Retrieve only the selected month/supplier/region/metric,
-                # but return every matching detail row without pagination.
-                with connect() as conn:
-                    part = neon_kpi.all_details(
-                        conn, selected, metric, supplier_value, region_value)
-            else:
-                part = visible_raw[visible_raw["metric"].eq(metric)]
+            part = visible_raw[visible_raw["metric"].eq(metric)]
             records = [json.loads(v) if isinstance(v, str) else v
                        for v in part["payload"]]
             detail = pd.DataFrame(records)
