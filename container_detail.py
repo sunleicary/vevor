@@ -4,43 +4,86 @@ from html import escape
 import pandas as pd
 import streamlit as st
 
-def show_container_detail(data):
+DETAIL_SCHEMA_VERSION = 4
+
+def show_container_detail(data, default_rows=None, period_label="全部日期", context="global"):
+    if default_rows is None:
+        default_rows = data
+    prefix = "detail_v3_" + context
+    def key(name):
+        return prefix + "_" + name
     st.markdown('<div style="font-size:20px;font-weight:700;line-height:1.4">港后货柜详情</div>',unsafe_allow_html=True)
-    st.caption("逐柜查看 · 基于已导入业务数据，非实时码头/GPS状态")
+    st.caption("默认按当前运营周期浏览；提交任意查询条件后，在全球历史数据中组合查询。")
     if data.empty:
-        st.info("当前筛选条件下没有货柜。请调整左侧区域、拖车商或 ETA 范围。")
+        st.info("当前数据库没有可查询的货柜记录。")
         return
-    search = st.text_input("搜索箱号 / 排柜单号 / 提单号 / 船名", key="detail_search")
-    matched = data
-    if search.strip():
-        fields = ["箱号", "排柜单号", "MB/L No.", "实际船名"]
-        mask = data[fields].fillna("").astype(str).apply(
-            lambda s: s.str.contains(search.strip(), case=False, regex=False)).any(axis=1)
-        matched = data.loc[mask]
-    if matched.empty:
-        st.warning("未找到匹配货柜")
-        return
-    matched = matched.reset_index(drop=True)
-    if st.session_state.get("detail_search_previous") != search:
-        st.session_state.detail_position = 0
-        st.session_state.detail_search_previous = search
-    position = min(st.session_state.get("detail_position", 0), len(matched)-1)
-    st.session_state.detail_position = position
-    a,b,c,d = st.columns([1,1,2,3])
-    if a.button("◀ 上一柜", disabled=position==0, key="detail_prev"):
-        st.session_state.detail_position = position-1
-        st.rerun()
-    if b.button("下一柜 ▶", disabled=position>=len(matched)-1, key="detail_next"):
-        st.session_state.detail_position = position+1
-        st.rerun()
-    options = list(range(len(matched)))
-    chosen = c.selectbox("选择货柜", options, index=position,
-        format_func=lambda i: f"{i+1}. {matched.iloc[i].get('柜号显示','') or matched.iloc[i].get('排柜单号','')}",
-        key=f"detail_select_{search}_{position}")
-    if chosen != position:
-        st.session_state.detail_position = chosen
-        st.rerun()
-    d.caption(f"第 {position+1:,} / {len(matched):,} 柜（当前筛选结果）")
+    fields = {"全部关键字段": ["箱号","排柜单号","MB/L No.","实际船名","实际航次"],
+              "箱号":["箱号"],"排柜单号":["排柜单号"],"提单号":["MB/L No."],
+              "船名":["实际船名"],"航次":["实际航次"]}
+    def values(col):
+        return sorted(v for v in data[col].fillna("").astype(str).str.strip().unique() if v and v.casefold() not in ("nan","none","null"))
+    def reset():
+        for name, value in (("field","全部关键字段"),("term",""),("country",[]),("warehouse",[]),("vendor",[])):
+            st.session_state[key(name)] = value
+        st.session_state[key("criteria")] = None
+        st.session_state[key("position")] = 0
+    with st.container(border=True):
+        st.markdown("**货柜查询**")
+        with st.form(key("form")):
+            a,b,c,d,e,f = st.columns([1.15,2.1,1.2,1.2,1.3,0.75], vertical_alignment="bottom")
+            field = a.selectbox("查询字段", list(fields), key=key("field"))
+            term = b.text_input("查询关键字", placeholder="箱号 / 排柜单号 / 提单号", key=key("term"))
+            countries = c.multiselect("目的仓国家", values("目的仓国家"), key=key("country"), placeholder="全部")
+            warehouses = d.multiselect("目的仓", values("目的仓"), key=key("warehouse"), placeholder="全部")
+            vendors = e.multiselect("港后拖车商", values("港后拖车行"), key=key("vendor"), placeholder="全部")
+            submitted = f.form_submit_button("查询", type="primary", use_container_width=True)
+        st.button("重置 · 返回当前ETA周期", key=key("reset"), on_click=reset)
+    if submitted:
+        st.session_state[key("criteria")] = (field,term.strip(),countries,warehouses,vendors)
+        st.session_state[key("position")] = 0
+    criteria = st.session_state.get(key("criteria"))
+    active = bool(criteria and any(criteria[1:]))
+    matched = data if active else default_rows
+    if active:
+        field,term,countries,warehouses,vendors = criteria
+        if term:
+            mask = matched[fields[field]].fillna("").astype(str).apply(
+                lambda col: col.str.contains(term, case=False, regex=False)).any(axis=1)
+            matched = matched.loc[mask]
+        for col, selected in (("目的仓国家",countries),("目的仓",warehouses),("港后拖车行",vendors)):
+            if selected:
+                matched = matched.loc[matched[col].fillna("").astype(str).str.strip().isin(selected)]
+    matched = matched.sort_values(["统计日期_dt","排柜单号"], ascending=[False,True], na_position="last").reset_index(drop=True)
+    with st.container(border=True):
+        a,b,c = st.columns([1,1,2])
+        a.metric("当前周期柜量", f"{len(default_rows):,}")
+        b.metric("匹配货柜", f"{len(matched):,}")
+        c.markdown("**全球历史查询**" if active else "**当前ETA周期浏览**")
+        c.caption("不受左侧筛选限制" if active else "ETA · "+period_label)
+        if matched.empty:
+            st.info("未找到匹配货柜，请调整查询条件。" if active else "当前ETA周期没有货柜，可输入条件查询全球历史数据。")
+            return
+        signature = (active, repr(criteria), period_label if not active else "", tuple(matched["排柜单号"]))
+        if st.session_state.get(key("signature")) != signature:
+            st.session_state[key("position")] = 0
+            st.session_state[key("signature")] = signature
+        position = min(st.session_state.get(key("position"),0),len(matched)-1)
+        st.session_state[key("position")] = position
+        a,b,c = st.columns([1,1,5],vertical_alignment="bottom")
+        if a.button("◀ 上一柜", disabled=position==0,key=key("prev"),use_container_width=True):
+            st.session_state[key("position")] = position-1
+            st.rerun()
+        if b.button("下一柜 ▶", disabled=position>=len(matched)-1,key=key("next"),use_container_width=True):
+            st.session_state[key("position")] = position+1
+            st.rerun()
+        labels = (matched["柜号显示"].fillna("").astype(str)+" · "+matched["排柜单号"].astype(str)+" · "+
+                  matched["目的仓国家"].fillna("").astype(str)+" · "+matched["ETA日期"].fillna("").astype(str)).tolist()
+        chosen = c.selectbox("选择货柜", list(range(len(matched))), index=position,
+            format_func=lambda i: labels[i], key=key("select_"+str(hash(signature))+"_"+str(position)))
+        if chosen != position:
+            st.session_state[key("position")] = chosen
+            st.rerun()
+        st.caption(f"第 {position+1:,} / {len(matched):,} 柜 · 按ETA由近到远排列")
     row = matched.iloc[position]
     def val(field):
         v = row.get(field, "")
