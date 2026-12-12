@@ -1,14 +1,15 @@
-"""SQLite-only database backend. Legacy DATABASE_URL is intentionally ignored."""
+"""Database backend for staged PostgreSQL migration."""
 import os
 import re
 import sqlite3
+from functools import lru_cache
+from psycopg_pool import ConnectionPool
 
 def database_url():
-    """Legacy API: disabled to prevent accidental PostgreSQL connections."""
-    return ""
+    return os.environ.get("DATABASE_URL", "").strip()
 
 def is_neon():
-    return bool(database_url())
+    return True
 
 class Row(dict):
     def __init__(self, keys, values):
@@ -61,9 +62,17 @@ class PgCursor:
     def __exit__(self, exc_type, exc, tb):
         self.close()
 
+@lru_cache(maxsize=1)
+def _pool(url):
+    return ConnectionPool(conninfo=url, min_size=0, max_size=5, timeout=20,
+                          max_idle=120, max_lifetime=1800, open=True,
+                          kwargs={'connect_timeout': 15}, check=ConnectionPool.check_connection)
+
 class PgConnection:
-    def __init__(self, conn):
+    def __init__(self, conn, pool):
         self._conn = conn
+        self._pool = pool
+        self._closed = False
     def cursor(self):
         return PgCursor(self._conn.cursor())
     def execute(self, query, params=None):
@@ -75,7 +84,9 @@ class PgConnection:
     def rollback(self):
         self._conn.rollback()
     def close(self):
-        self._conn.close()
+        if not self._closed:
+            self._closed = True
+            self._pool.putconn(self._conn)
     def __enter__(self):
         return self
     def __exit__(self, exc_type, exc, tb):
@@ -88,10 +99,15 @@ class PgConnection:
             self.close()
 
 def connect(sqlite_path, timeout=30):
-    # Always use SQLite even if old Neon secrets remain configured.
-    conn = sqlite3.connect(sqlite_path, timeout=timeout)
-    conn.row_factory = sqlite3.Row
-    return conn
+    url = database_url()
+    if url:
+        import psycopg
+        from psycopg.conninfo import conninfo_to_dict
+        if not conninfo_to_dict(url).get("host", "").endswith(".neon.tech"):
+            raise ValueError("Expected Neon database endpoint")
+        pool = _pool(url)
+        return PgConnection(pool.getconn(timeout=20), pool)
+    raise RuntimeError("DATABASE_URL is required for Vevor 6.0; SQLite fallback disabled")
 
 def read_sql(query, conn, params=None):
     import pandas as pd
