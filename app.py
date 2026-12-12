@@ -17,7 +17,7 @@ from global_overview import show_global_overview, is_us_country
 from theme import apply_theme
 import auth
 # Streamlit may retain imported modules across source updates.
-if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-11" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
+if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-12" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
     reload(auth)
 from auth import login_gate, manage_users, change_own_password, manage_roles, permitted_modules, is_admin
 from database_backup import show_database_backup
@@ -161,6 +161,7 @@ with st.sidebar:
         "国际物流服务商KPI数据导入": "KPI 数据导入",
     }
     short_labels.update(supplier_modules)
+    short_labels.update(auth.WAREHOUSE_MODULES)
     available_modules = [item for group in visible_domains for item in navigation[group] if item in allowed_modules]
     if not available_modules:
         st.warning("当前角色尚未开放业务页面，请联系系统管理员授权。")
@@ -220,6 +221,8 @@ with st.sidebar:
 planned_modules = {
 
     "账期与费用结算管理": "待建设对账、账期和结算管理。",
+    "港后运输协同执行中心": "待建设DO、可提、预约、运输及签收全流程监控。",
+    "电子POD签收管理中心": "待建设统一电子签收凭证管理及审核。",
 }
 if module not in allowed_modules:
     st.error("当前账号无权访问此模块。")
@@ -228,6 +231,17 @@ if module not in allowed_modules:
 
 if module in supplier_modules:
     show_supplier_page(supplier_modules[module])
+    st.stop()
+
+if module in auth.WAREHOUSE_MODULES:
+    if not (is_admin(user) or auth.canonical_role(user["role"]) == "海外仓运营人员"):
+        st.error("当前账号无权访问海外仓工作台。")
+        st.stop()
+    selected = auth.WAREHOUSE_MODULES[module]
+    st.title(auth.WAREHOUSE_GROUP)
+    st.subheader(selected)
+    st.caption(auth.WAREHOUSE_PAGES[selected])
+    st.info("菜单框架已开放，业务功能及仓库数据隔离尚未启用，当前不读取或修改业务数据。")
     st.stop()
 
 # External supplier accounts must never fall through to internal handlers.
