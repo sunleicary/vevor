@@ -8,7 +8,10 @@ REGION_SHORT = {"新泽西 NJ":"NJ", "洛杉矶 LA/LB":"LA", "亚特兰大 ATL":
                 "休斯顿 HOU":"HOU", "芝加哥 CHI":"CHI", "萨凡纳 SAV":"SAV"}
 PALETTE = ["#ff641a", "#0875ed", "#00ad9d", "#8751d5", "#00a8eb", "#93a8be", "#e9b449"]
 
-def show_supplier_overview(df, grid):
+def show_supplier_overview(df, grid, non_us=False):
+    regions = sorted(df["区域"].dropna().unique().tolist()) if non_us else REGIONS
+    title = "非美国港后拖车业务需求与供应商分配分析" if non_us else "美国全美六大区域港后拖车业务需求与供应商分配分析"
+    subtitle = "Non-U.S. Regions" if non_us else "U.S. Six Regions"
     st.markdown("""<style>
     .supplier-hero{background:linear-gradient(112deg,#092452,#06448d 72%,#f05b1c);
        color:white;padding:20px 26px;border-radius:14px;margin-bottom:12px}
@@ -17,8 +20,8 @@ def show_supplier_overview(df, grid):
     .supplier-section{background:linear-gradient(90deg,#06265a,#0c559a);
        color:white;padding:9px 14px;border-radius:9px;font-weight:750;margin:12px 0}
     </style>""", unsafe_allow_html=True)
-    st.markdown('<div class="supplier-hero"><h2>🚛 美国全美六大区域港后拖车业务需求与供应商分配分析</h2>'
-                '<p>U.S. Six Regions · Post-Port Trucking Demand & Supplier Allocation</p></div>',
+    st.markdown(f'<div class="supplier-hero"><h2>🚛 {title}</h2>'
+                f'<p>{subtitle} · Post-Port Trucking Demand & Supplier Allocation</p></div>',
                 unsafe_allow_html=True)
     years = sorted(df["统计日期_dt"].dropna().dt.year.astype(int).unique().tolist(), reverse=True)
     if not years:
@@ -32,7 +35,7 @@ def show_supplier_overview(df, grid):
         date_range = st.date_input("统计日期区间", (date.today()-timedelta(days=14),date.today()+timedelta(days=14)),
                                    key=f"supplier_dates_{year}")
     with c:
-        selected_regions = st.multiselect("统计区域", REGIONS, default=REGIONS, key="supplier_regions")
+        selected_regions = st.multiselect("统计区域", regions, default=regions, key="supplier_regions")
     if len(date_range)!=2:
         st.info("请选择开始和结束日期。")
         return
@@ -64,7 +67,7 @@ def show_supplier_overview(df, grid):
     left,mid,right=st.columns([1,1.25,1],gap="medium")
     with left:
         with st.container(border=True):
-            st.markdown("##### 六大区域业务需求")
+            st.markdown("##### 各区域业务需求")
             reg=z.groupby("区域").size().reindex(selected_regions,fill_value=0)
             st.bar_chart(reg.sort_values(),horizontal=True,height=290,x_label="柜量",y_label="区域")
     with mid:
@@ -83,10 +86,10 @@ def show_supplier_overview(df, grid):
             if other: top=pd.concat([top,pd.Series({"其他供应商":other})])
             st.bar_chart(top.sort_values(),horizontal=True,height=290,x_label="柜量",y_label="供应商")
 
-    st.markdown('<div class="supplier-section">📍 六大区域供应商分配详情</div>',unsafe_allow_html=True)
-    for start in (0,3):
+    st.markdown('<div class="supplier-section">📍 各区域供应商分配详情</div>',unsafe_allow_html=True)
+    for start in range(0,len(regions),3):
         cols=st.columns(3,gap="medium")
-        for col,r in zip(cols,REGIONS[start:start+3]):
+        for col,r in zip(cols,regions[start:start+3]):
             with col:
                 with st.container(border=True):
                     area=z[z["区域"].eq(r)]
@@ -135,7 +138,7 @@ def show_supplier_overview(df, grid):
                         ],
                         "view":{"stroke":None}
                     }
-                    st.vega_lite_chart(pie_spec,use_container_width=True,key=f"supplier_pie_{REGION_SHORT[r]}")
+                    st.vega_lite_chart(pie_spec,use_container_width=True,key=f"supplier_pie_{REGION_SHORT.get(r,r)}")
 
     st.markdown('<div class="supplier-section">📋 分配明细与业务查询</div>',unsafe_allow_html=True)
     t1,t2,t3=st.tabs(["区域汇总","供应商 × 区域","月度分配"])
