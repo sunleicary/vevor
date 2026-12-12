@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   regression:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       TMS_TEST_USERNAME: ${{ secrets.TMS_TEST_USERNAME }}
