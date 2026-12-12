@@ -15,10 +15,10 @@ import streamlit as st
 AUTH_DB = os.environ.get("AUTH_DB_PATH", os.path.join(os.path.dirname(__file__), "users.db"))
 ROLES = ("系统管理员", "港后运营人员", "港后拖车商", "财务结算", "海外仓运营人员")
 LEGACY_ROLES = {"管理员": "系统管理员", "运营人员": "港后运营人员", "只读用户": "海外仓运营人员"}
-MENU_SCHEMA_VERSION = "3.2.0-11"
+MENU_SCHEMA_VERSION = "3.2.0-12"
 MODULES = {
     "运营监控": ["全球国际物流运营总览", "港口与铁路到站动态监控中心-美国", "港口与铁路到站动态监控中心-加拿大", "港口与铁路到站动态监控中心-澳洲", "港口与铁路到站动态监控中心-墨西哥", "港口与铁路到站动态监控中心-欧洲与英国", "港后LFD智能预警管理"],
-    "港后业务执行": ["港后运营工作台-美国", "港后运营工作台-非美国", "港后拖车商DO分配", "货柜详细信息查询"],
+    "港后业务执行": ["港后运营工作台-美国", "港后运营工作台-非美国", "港后拖车商DO分配", "货柜详细信息查询", "港后运输协同执行中心", "电子POD签收管理中心"],
     "计划与绩效分析": ["美国港后供应商计划与执行管理", "港后供应商绩效管理", "端到端国际物流时效分析"],
     "商务与费用结算": ["拖车行合同管理", "拖车行异常费用管理", "账期与费用结算管理"],
     "基础主数据管理": ["全球国家与业务区域管理", "全球港口与码头管理", "船司管理", "清关行管理", "海外仓主数据管理", "拖车行主数据管理"],
@@ -30,7 +30,9 @@ SUPPLIER_PAGES = {
     "DO接收与确认": "接收分配任务、批量确认及异常反馈",
     "海柜可提状态管理": "维护船司放行、海关放行、Available、Hold及LFD",
     "送仓预约管理": "周送仓计划、仓库剩余产能及自主预约",
+    "司机及运输任务分配": "司机、车辆、运输任务及电子POD链接发送",
     "提柜与送仓执行": "提柜、预计到仓、实际送仓及POD反馈",
+    "电子POD签收管理": "交付凭证提交、签收状态及历史POD",
     "还空管理": "提空、还空地点、实际还空及EIR反馈",
     "异常反馈管理": "业务异常、原因及证明材料",
     "业务履约绩效": "本公司预约履约及港后业务绩效",
@@ -38,7 +40,19 @@ SUPPLIER_PAGES = {
 SUPPLIER_GROUP = "港后供应商运营工作台"
 SUPPLIER_MODULES = {"supplier:" + name: name for name in SUPPLIER_PAGES}
 
+WAREHOUSE_GROUP = "海外仓运营工作台"
+WAREHOUSE_PAGES = {
+    "海外仓接收产能管理": "仓库常规及每日接收产能",
+    "周送仓计划管理": "未来七天滚动送仓计划",
+    "每日到仓预约管理": "预约核验及到仓安排",
+    "货柜到仓及电子签收": "货柜交接核验及电子签名",
+    "夜间甩柜授权管理": "甩柜区域、时段及授权",
+    "异常交付管理": "交付异常及审核",
+    "历史POD查询": "历史签收凭证查询",
+}
+WAREHOUSE_MODULES = {"warehouse:" + name: name for name in WAREHOUSE_PAGES}
 INTERNAL_MODULES = set(ALL_MODULES)
+
 ADMIN_ONLY_MODULES = set(MODULES["系统管理"])
 CONFIGURABLE_ROLES = ("港后运营人员", "财务结算", "海外仓运营人员")
 DEFAULT_PERMISSIONS = {
@@ -87,11 +101,11 @@ def ensure_roles():
 def effective_permissions(role, grants=()):
     role = canonical_role(role)
     if role == "系统管理员":
-        return INTERNAL_MODULES | set(SUPPLIER_MODULES)
+        return INTERNAL_MODULES | set(SUPPLIER_MODULES) | set(WAREHOUSE_MODULES)
     if role == "港后拖车商":
         return set(SUPPLIER_MODULES)
     if role in CONFIGURABLE_ROLES:
-        return set(grants) & (INTERNAL_MODULES - ADMIN_ONLY_MODULES)
+        return set(grants) & ((INTERNAL_MODULES - ADMIN_ONLY_MODULES) | (set(WAREHOUSE_MODULES) if role == "海外仓运营人员" else set()))
     return set()
 
 def permitted_modules(user):
@@ -108,6 +122,8 @@ def navigation_for(user):
     navigation = {group: list(items) for group, items in MODULES.items()}
     if is_admin(user):
         navigation[SUPPLIER_GROUP] = list(SUPPLIER_MODULES)
+    if is_admin(user) or canonical_role(user["role"]) == "海外仓运营人员":
+        navigation[WAREHOUSE_GROUP] = list(WAREHOUSE_MODULES)
     return navigation
 
 def manage_roles(user):
@@ -115,7 +131,7 @@ def manage_roles(user):
         st.error("仅系统管理员可管理角色。")
         return
     st.title("角色管理")
-    st.caption(f"菜单配置版本：{MENU_SCHEMA_VERSION} · {len(INTERNAL_MODULES)} 个内部菜单 + {len(SUPPLIER_MODULES)} 个供应商菜单")
+    st.caption(f"菜单配置版本：{MENU_SCHEMA_VERSION} · {len(INTERNAL_MODULES)} 个内部菜单 + {len(SUPPLIER_MODULES)} 个供应商菜单 + {len(WAREHOUSE_MODULES)} 个海外仓菜单")
     initialize_auth(MENU_SCHEMA_VERSION)
     with _connect() as conn:
         rows = conn.execute("SELECT role, module FROM gtms_role_permissions").fetchall()
@@ -123,6 +139,7 @@ def manage_roles(user):
     st.dataframe([{"登录角色": r,
         "内部运营菜单": "全部" if r == "系统管理员" else "不显示" if r == "港后拖车商" else "按角色授权",
         "港后供应商菜单": "全部" if r in ("系统管理员","港后拖车商") else "不显示",
+        "海外仓已授权": len(effective_permissions(r,grants[r]) & set(WAREHOUSE_MODULES)),
         "内部已授权": len(effective_permissions(r,grants[r]) & INTERNAL_MODULES),
         "供应商已授权": len(effective_permissions(r,grants[r]) & set(SUPPLIER_MODULES))}
         for r in ROLES],hide_index=True,use_container_width=True)
@@ -136,14 +153,14 @@ def manage_roles(user):
         st.caption("按需授权内部菜单，系统管理及供应商菜单不可授权。")
         if role == "海外仓运营人员":
             st.warning("当前内部报表未实现按仓库隔离，仅向有权查看全量数据的内部人员授权。")
-    groups = {**MODULES, SUPPLIER_GROUP: list(SUPPLIER_MODULES)}
-    with st.form("role_permissions_v11_"+role):
+    groups = {**MODULES, SUPPLIER_GROUP: list(SUPPLIER_MODULES), WAREHOUSE_GROUP: list(WAREHOUSE_MODULES)}
+    with st.form("role_permissions_v12_"+role):
         chosen = []
         for group, modules in groups.items():
             st.markdown("**" + group + "**")
             for module in modules:
-                locked = role not in CONFIGURABLE_ROLES or module in ADMIN_ONLY_MODULES or module in SUPPLIER_MODULES
-                if st.checkbox(SUPPLIER_MODULES.get(module,module),value=module in effective,disabled=locked,key="role_v11_"+role+"_"+module):
+                locked = role not in CONFIGURABLE_ROLES or module in ADMIN_ONLY_MODULES or module in SUPPLIER_MODULES or (module in WAREHOUSE_MODULES and role != "海外仓运营人员")
+                if st.checkbox(SUPPLIER_MODULES.get(module,WAREHOUSE_MODULES.get(module,module)),value=module in effective,disabled=locked,key="role_v12_"+role+"_"+module):
                     chosen.append(module)
         save = st.form_submit_button("保存角色权限",disabled=role not in CONFIGURABLE_ROLES)
     if save and role in CONFIGURABLE_ROLES:
