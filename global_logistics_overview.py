@@ -30,10 +30,18 @@ def summarize(df, year, cutoff, start_date=None, end_date=None):
 
 def show_global_logistics(df):
     st.title("全球物流指挥中心 V2.0")
-    a,b = st.columns(2)
-    year = a.number_input("计划发运年度（ETDDATE）", min_value=2000,max_value=2100,value=2026,step=1)
-    cutoff = b.date_input("状态统计截止日", value=date.today())
-    period = st.date_input("计划发运日期范围（ETDDATE）", value=(date(year,1,1),date(year,12,31)), min_value=date(year,1,1),max_value=date(year,12,31),key=f"global_period_{year}")
+    st.html("""<style>
+    .st-key-global_command_filters {max-width:900px}
+    .st-key-global_command_filters [data-testid="stWidgetLabel"] p {font-size:12px!important;font-weight:550}
+    .st-key-global_command_filters [data-baseweb="input"] {min-height:34px!important;border-radius:8px!important}
+    .st-key-global_command_filters input {font-size:13px!important;font-variant-numeric:tabular-nums;padding-top:5px!important;padding-bottom:5px!important}
+    .st-key-global_command_filters [data-testid="stNumberInput"] button {min-height:34px!important}
+    </style>""")
+    with st.container(key="global_command_filters"):
+        a, b, c = st.columns([1, 2.15, 1.25], vertical_alignment="bottom")
+        year = a.number_input("发运年度", min_value=2000, max_value=2100, value=2026, step=1, help="按计划发运年度（ETDDATE）筛选")
+        period = b.date_input("计划发运日期范围", value=(date(year,1,1),date(year,12,31)), min_value=date(year,1,1),max_value=date(year,12,31),key=f"global_period_{year}",format="YYYY/MM/DD",help="按 ETDDATE 统计，包含起止日期")
+        cutoff = c.date_input("状态统计截止日", value=date.today(),format="YYYY/MM/DD")
     if not isinstance(period,(tuple,list)) or len(period)!=2:
         st.info("请选择完整的起止日期"); return
     st.caption("按目的仓国家及排柜单号统计；柜量非TEU。实际到港或送仓优先于实际离港；待发运仅表示缺少实际发运证据。")
@@ -46,9 +54,11 @@ def show_global_logistics(df):
     missing = [c for c in ["ATA日期","卸货港ATA日期","实际送仓时间","是否退运"] if c not in df]
     if missing:
         st.warning("数据库缺少字段："+ "、".join(missing)+"；统计可能偏差，请重新导入完整数据。")
-    show_global_map(s)
     for c,k in zip(st.columns(4),s.columns):
-        c.metric(k,f"{int(s[k].sum()):,}")
+        with c:
+            with st.container(border=True):
+                st.metric(k,f"{int(s[k].sum()):,}")
+    show_global_map(s)
     st.subheader("各国海柜运输状态")
     import altair as alt
     s = s.sort_values("计划总柜量", ascending=False, kind="stable")
@@ -150,15 +160,15 @@ def show_global_map(summary):
         label=f"{country} {share:.2f}%"
         detail=f"{label}\n总柜量 {n:,}\n已运达 {done:,}\n运输途中 {transit:,}\n计划待发 {waiting:,}"
         offset=offsets.get(country,[10,0])
-        points.append(dict(country=country,position=list(coords[country]),origin=[121.5,31.2],label=label,detail=detail,count=n,radius=6,offset=offset,anchor="end" if offset[0]<0 else "start"))
+        points.append(dict(country=country,position=list(coords[country]),origin=[121.5,31.2],label=label,detail=detail,count=n,radius=5,offset=offset,anchor="end" if offset[0]<0 else "start"))
     if points:
         # Use literal strings for static TextLayer properties; pydeck treats bare string arrays as expressions.
         layers=[
             pdk.Layer("ArcLayer",[p for p in points if p["country"]!="中国"],get_source_position="origin",get_target_position="position",get_width=1,get_source_color=[230,150,50,100],get_target_color=[40,130,220,100]),
             pdk.Layer("ScatterplotLayer",points,get_position="position",get_radius="radius",radius_units="pixels",get_fill_color=[30,100,180,220],pickable=True),
-            pdk.Layer("TextLayer",points,get_position="position",get_text="label",get_size=14,size_units="pixels",get_color=[20,35,55,255],get_text_anchor="anchor",get_alignment_baseline=String("center"),get_pixel_offset="offset",background=True,get_background_color=[255,255,255,245],background_padding=[8,6],font_settings={"sdf":False},character_set=String("auto"),font_family=String("Arial, Microsoft YaHei, PingFang SC, sans-serif"),pickable=True)
+            pdk.Layer("TextLayer",points,get_position="position",get_text="label",get_size=12,size_units="pixels",get_color=[20,35,55,255],get_text_anchor="anchor",get_alignment_baseline=String("center"),get_pixel_offset="offset",background=True,get_background_color=[255,255,255,245],background_padding=[4,3],font_settings={"sdf":False},character_set=String("auto"),font_family=String("Arial, Microsoft YaHei, PingFang SC, sans-serif"),pickable=True)
         ]
-        st.pydeck_chart(pdk.Deck(layers=layers,initial_view_state=pdk.ViewState(latitude=25,longitude=10,zoom=1.15),map_style="https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",tooltip={"text":"{detail}"}),height=650)
+        st.pydeck_chart(pdk.Deck(layers=layers,initial_view_state=pdk.ViewState(latitude=25,longitude=10,zoom=1.15),map_style="https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",tooltip={"text":"{detail}"}),height=490)
     st.caption("按国家独立显示全球占比；悬停查看完整柜量。欧洲标签密集时可放大地图。连线仅为示意。")
     # One horizontal row, with accessible native scrolling on narrow screens.
     from html import escape
