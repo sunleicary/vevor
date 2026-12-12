@@ -57,13 +57,61 @@ def run():
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width":1440,"height":1000})
         page.set_default_timeout(30000)
-        page.goto(URL, wait_until="domcontentloaded", timeout=120000)
-        page.get_by_label("用户名", exact=True).fill(username, timeout=120000)
-        page.get_by_label("密码", exact=True).fill(password)
-        page.get_by_role("button", name="登录工作台", exact=True).click()
-        sidebar = page.get_by_test_id("stSidebar")
-        sidebar.get_by_text("运营监控", exact=False).first.wait_for(timeout=120000)
-        settled(page)
+        stage = "open"
+        try:
+            response = page.goto(URL, wait_until="domcontentloaded", timeout=120000)
+            print("Initial HTTP status:", response.status if response else "unknown", flush=True)
+            stage = "wait for login form"
+            deadline = time.monotonic() + 300
+            form = page.get_by_test_id("stForm").filter(has=page.locator('input[type="password"]'))
+            while time.monotonic() < deadline:
+                if form.count() and form.first.is_visible():
+                    break
+                wake = page.get_by_role("button", name=re.compile(r"wake|yes, get this app back|唤醒", re.I))
+                if wake.count() and wake.first.is_visible():
+                    wake.first.click(timeout=10000)
+                    print("Requested Streamlit wake-up", flush=True)
+                if page.get_by_test_id("stException").count():
+                    raise RuntimeError("Streamlit exception before login")
+                page.wait_for_timeout(3000)
+            else:
+                raise RuntimeError("Login form unavailable after 300 seconds")
+            stage = "fill login form"
+            form = form.first
+            form.locator('input[type="text"]').first.fill(username)
+            form.locator('input[type="password"]').first.fill(password)
+            stage = "submit login"
+            form.get_by_role("button", name="登录工作台", exact=True).click()
+            sidebar = page.get_by_test_id("stSidebar")
+            sidebar.get_by_text("运营监控", exact=False).first.wait_for(timeout=120000)
+            settled(page)
+        except Exception:
+            # Structural diagnostics only: never dump DOM, input values, URLs with
+            # query strings, or authenticated business data into public logs.
+            diagnostic = {"stage": stage, "frames": len(page.frames)}
+            try:
+                diagnostic.update(page.evaluate("""() => ({
+                    password_inputs: document.querySelectorAll('input[type=password]').length,
+                    text_inputs: document.querySelectorAll('input[type=text]').length,
+                    forms: document.querySelectorAll('[data-testid=stForm]').length,
+                    exceptions: document.querySelectorAll('[data-testid=stException]').length,
+                    alerts: document.querySelectorAll('[data-testid=stAlert]').length,
+                    streamlit_app: !!document.querySelector('[data-testid=stAppViewContainer]'),
+                    wake_prompt: /wake|get this app back|app is sleeping/i.test(document.body.innerText),
+                    access_prompt: /sign in|request access|you do not have access/i.test(document.body.innerText),
+                    connection_prompt: /connection error|unable to connect|disconnected/i.test(document.body.innerText)
+                })"""))
+            except Exception:
+                pass
+            print("Login diagnostics:", json.dumps(diagnostic), flush=True)
+            (OUT / "login-diagnostics.json").write_text(json.dumps(diagnostic, indent=2), encoding="utf-8")
+            if os.environ.get("TMS_TEST_SCREENSHOTS") == "true":
+                try:
+                    page.locator("input").evaluate_all("(els) => els.forEach(e => e.value = '')")
+                    page.screenshot(path=str(OUT / "login-failure.png"), mask=[page.locator("input")])
+                except Exception:
+                    pass
+            raise RuntimeError("Login failed at stage: " + stage + "; see login-diagnostics.json") from None
         def check(name, action):
             start = time.monotonic()
             try:
