@@ -4,13 +4,14 @@ from datetime import date, datetime, timezone
 import pandas as pd
 import streamlit as st
 from auth import is_admin
-from db_backend import connect as db_connect
+from db_backend import connect as db_connect, is_neon
 
 STATUSES=("待分配","已分配待确认","供应商已确认","供应商拒绝","已取消")
 
 def read_assignments(db):
     with closing(db_connect(db)) as conn, conn:
-        conn.execute("BEGIN IMMEDIATE")
+        if not is_neon():
+            conn.execute("BEGIN IMMEDIATE")
         conn.execute("""CREATE TABLE IF NOT EXISTS gtms_postport_do_assignments (
             order_no TEXT PRIMARY KEY, container_no TEXT NOT NULL DEFAULT '',
             supplier_name TEXT NOT NULL, status TEXT NOT NULL DEFAULT '已分配待确认',
@@ -18,9 +19,12 @@ def read_assignments(db):
             confirmed_at TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
             planned_pickup TEXT NOT NULL DEFAULT ''
         )""")
-        fields = conn.execute("PRAGMA table_info(gtms_postport_do_assignments)").fetchall()
-        if not any(field["name"] == "planned_pickup" for field in fields):
-            conn.execute("ALTER TABLE gtms_postport_do_assignments ADD COLUMN planned_pickup TEXT NOT NULL DEFAULT ''")
+        if is_neon():
+            conn.execute("ALTER TABLE gtms_postport_do_assignments ADD COLUMN IF NOT EXISTS planned_pickup TEXT NOT NULL DEFAULT ''")
+        else:
+            fields = conn.execute("PRAGMA table_info(gtms_postport_do_assignments)").fetchall()
+            if not any(field["name"] == "planned_pickup" for field in fields):
+                conn.execute("ALTER TABLE gtms_postport_do_assignments ADD COLUMN planned_pickup TEXT NOT NULL DEFAULT ''")
         return {row["order_no"]: dict(row) for row in conn.execute(
             "SELECT * FROM gtms_postport_do_assignments")}
 
