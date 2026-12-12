@@ -66,7 +66,9 @@ show_intelligent_lfd = intelligent_operations.show_intelligent_lfd
 show_ai_fee_review = intelligent_operations.show_ai_fee_review
 show_supplier_pickup_performance = intelligent_operations.show_supplier_pickup_performance
 
-st.set_page_config(page_title="司顺国际物流港后运营工作台", page_icon="🚢", layout="wide")
+APP_VERSION = "5.0"
+APP_NAME = "VevorTMS"
+st.set_page_config(page_title=f"司顺国际物流港后运营工作台 · {APP_NAME} {APP_VERSION}", page_icon="🚢", layout="wide")
 apply_theme()
 
 @st.cache_data(show_spinner=False, ttl=60)
@@ -111,6 +113,7 @@ user = login_gate()
 
 with st.sidebar:
     st.markdown('<div class="vevor-sidebar-logo">VEVOR®</div>', unsafe_allow_html=True)
+    st.caption(f"{APP_NAME} {APP_VERSION} · SQLite")
     st.caption(f'{user["username"]} · {user["role"]}')
     # Business domains; labels are kept separate from legacy handlers.
     navigation = auth.MODULES
