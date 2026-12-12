@@ -8,24 +8,26 @@ from db_backend import connect as db_connect, is_neon
 from datetime import datetime, timezone
 
 import psycopg
+from psycopg_pool import PoolTimeout
 
 import streamlit as st
 
 AUTH_DB = os.environ.get("AUTH_DB_PATH", os.path.join(os.path.dirname(__file__), "users.db"))
 ROLES = ("系统管理员", "港后运营人员", "港后拖车商", "财务结算", "海外仓运营人员")
 LEGACY_ROLES = {"管理员": "系统管理员", "运营人员": "港后运营人员", "只读用户": "海外仓运营人员"}
-MENU_SCHEMA_VERSION = "3.2.0-3"
+MENU_SCHEMA_VERSION = "3.2.0-9"
 MODULES = {
-    "港后运营管理": ["全球国际物流运营总览", "港口与铁路到站动态监控中心-美国", "港口与铁路到站动态监控中心-加拿大", "港口与铁路到站动态监控中心-澳洲", "港口与铁路到站动态监控中心-墨西哥", "港口与铁路到站动态监控中心-欧洲与英国", "港后运营工作台-美国", "港后运营工作台-非美国", "货柜详细信息查询", "物流AI助理", "港后拖车商DO分配", "港后LFD智能预警管理", "美国港后供应商产能与计划管理"],
-    "国际物流KPI绩效管理": ["港后供应商绩效管理", "港前供应商绩效管理", "端到端国际物流时效分析"],
-    "港后拖车行结算管理": ["拖车行合同管理", "拖车行异常费用管理", "账期与费用结算管理"],
-    "企业主数据管理": ["全球国家与业务区域管理", "全球港口与码头管理", "船司管理", "清关行管理", "海外仓主数据管理", "拖车行主数据管理"],
-    "系统管理": ["角色管理", "用户管理", "系统数据备份", "业务数据导入管理", "国际物流服务商KPI数据导入", "数据库连接状态管理"],
+    "运营监控": ["全球国际物流运营总览", "港口与铁路到站动态监控中心-美国", "港口与铁路到站动态监控中心-加拿大", "港口与铁路到站动态监控中心-澳洲", "港口与铁路到站动态监控中心-墨西哥", "港口与铁路到站动态监控中心-欧洲与英国"],
+    "港后业务执行": ["港后运营工作台-美国", "港后运营工作台-非美国", "港后LFD智能预警管理", "港后拖车商DO分配", "货柜详细信息查询"],
+    "计划与绩效分析": ["美国港后供应商计划与执行管理", "港后供应商绩效管理", "端到端国际物流时效分析"],
+    "商务与费用结算": ["拖车行合同管理", "拖车行异常费用管理", "账期与费用结算管理"],
+    "基础主数据管理": ["全球国家与业务区域管理", "全球港口与码头管理", "船司管理", "清关行管理", "海外仓主数据管理", "拖车行主数据管理"],
+    "系统管理": ["业务数据导入管理", "国际物流服务商KPI数据导入", "用户管理", "角色管理", "系统数据备份", "数据库连接状态管理"],
 }
 ALL_MODULES = [name for group in MODULES.values() for name in group]
 DEFAULT_PERMISSIONS = {
     "系统管理员": ALL_MODULES,
-    "港后运营人员": MODULES["港后运营管理"] + ["港后供应商绩效管理", "拖车行异常费用管理", "全球国家与业务区域管理", "全球港口与码头管理", "船司管理", "清关行管理", "海外仓主数据管理", "拖车行主数据管理"],
+    "港后运营人员": MODULES["运营监控"] + MODULES["港后业务执行"] + ["美国港后供应商计划与执行管理", "港后供应商绩效管理", "拖车行异常费用管理", "全球国家与业务区域管理", "全球港口与码头管理", "船司管理", "清关行管理", "海外仓主数据管理", "拖车行主数据管理"],
     # External suppliers must not access unscoped business reports until supplier-level isolation is implemented.
     "港后拖车商": [],
     "财务结算": ["拖车行合同管理", "拖车行异常费用管理", "账期与费用结算管理"],
@@ -56,9 +58,13 @@ def ensure_roles():
         for old_module, new_module in (("港后运营工作台", "港后运营工作台-美国"), ("港口与铁路到站动态监控中心", "港口与铁路到站动态监控中心-美国")):
             conn.execute("INSERT INTO gtms_role_permissions (role, module) SELECT role, ? FROM gtms_role_permissions WHERE module=? ON CONFLICT (role, module) DO NOTHING", (new_module, old_module))
             conn.execute("DELETE FROM gtms_role_permissions WHERE module=?", (old_module,))
-        for old_module in ("港后供应商产能与计划管理", "美国港后供应商产能与计划分析-到仓", "美国港后供应商产能与计划管理-到仓"):
-            conn.execute("INSERT INTO gtms_role_permissions (role, module) SELECT role, ? FROM gtms_role_permissions WHERE module=? ON CONFLICT (role, module) DO NOTHING", ("美国港后供应商产能与计划管理", old_module))
+        for old_module in ("美国港后供应商产能与计划管理", "港后供应商产能与计划管理", "美国港后供应商产能与计划分析-到仓", "美国港后供应商产能与计划管理-到仓"):
+            conn.execute("INSERT INTO gtms_role_permissions (role, module) SELECT role, ? FROM gtms_role_permissions WHERE module=? ON CONFLICT (role, module) DO NOTHING", ("美国港后供应商计划与执行管理", old_module))
             conn.execute("DELETE FROM gtms_role_permissions WHERE module=?", (old_module,))
+        conn.execute("INSERT INTO gtms_role_permissions (role, module) SELECT role, ? FROM gtms_role_permissions WHERE module=? ON CONFLICT (role, module) DO NOTHING", ("端到端国际物流时效分析", "端到端国际物流时效分析-含还空柜"))
+        conn.execute("DELETE FROM gtms_role_permissions WHERE module=?", ("端到端国际物流时效分析-含还空柜",))
+        conn.execute("DELETE FROM gtms_role_permissions WHERE module=?", ("港前供应商绩效管理",))
+        conn.execute("DELETE FROM gtms_role_permissions WHERE module=?", ("物流AI助理",))
         # Convert legacy roles without losing existing user accounts or password hashes.
         for old, new in LEGACY_ROLES.items():
             conn.execute("UPDATE users SET role=? WHERE role=?", (new, old))
@@ -67,10 +73,7 @@ def permitted_modules(user):
     if role == "系统管理员":
         return set(ALL_MODULES)
     with _connect() as conn:
-        grants = {r["module"] for r in conn.execute("SELECT module FROM gtms_role_permissions WHERE role=?", (role,)).fetchall()}
-    if role == "港后运营人员":
-        grants.update(MODULES["港后运营管理"])
-    return grants
+        return {r["module"] for r in conn.execute("SELECT module FROM gtms_role_permissions WHERE role=?", (role,)).fetchall()}
 def manage_roles(user):
     if not is_admin(user):
         st.error("仅系统管理员可管理角色。")
@@ -78,16 +81,13 @@ def manage_roles(user):
     st.title("角色管理")
     st.caption(f"菜单配置版本：{MENU_SCHEMA_VERSION} · 共 {len(ALL_MODULES)} 个功能菜单")
     st.caption("角色权限保存在当前数据库；变更后用户下次页面刷新生效。外部供应商数据隔离未完成前不开放业务数据页面。")
-    ensure_roles()
+    initialize_auth(MENU_SCHEMA_VERSION)
     with _connect() as conn:
         rows = conn.execute("SELECT role, module FROM gtms_role_permissions").fetchall()
     grants = {(r["role"], r["module"]) for r in rows}
-    grants.update(("港后运营人员", module) for module in MODULES["港后运营管理"])
     role = st.selectbox("选择角色", ROLES)
     if role == "系统管理员":
         st.info("系统管理员拥有全部权限，不允许取消。")
-    elif role == "港后运营人员":
-        st.info("港后运营人员固定拥有港后运营管理全部菜单；其他业务权限可单独配置。")
     elif role in ("港后拖车商", "海外仓运营人员"):
         st.warning("此角色涉及业务数据隔离，目前仅预留角色身份，不开放未隔离的数据页面。")
     with st.form("role_permissions"):
@@ -96,7 +96,7 @@ def manage_roles(user):
             st.markdown("**" + group + "**")
             for module in modules:
                 allowed = (role, module) in grants
-                locked = role == "系统管理员" or role in ("港后拖车商", "海外仓运营人员") or group == "系统管理" or (role == "港后运营人员" and group == "港后运营管理")
+                locked = role == "系统管理员" or role in ("港后拖车商", "海外仓运营人员") or group == "系统管理"
                 if st.checkbox(module, value=allowed or role == "系统管理员", disabled=locked, key="role_" + role + "_" + module):
                     chosen.append(module)
         save = st.form_submit_button("保存角色权限", disabled=role == "系统管理员" or role in ("港后拖车商", "海外仓运营人员"))
@@ -183,13 +183,21 @@ def current_user():
     return {"username": row["username"], "role": row["role"]}
 
 
+@st.cache_resource(show_spinner=False)
+def initialize_auth(schema_version):
+    if not bootstrap():
+        return False
+    ensure_roles()
+    return True
+
+
 def login_gate():
     try:
-        ready = bootstrap()
-        if ready:
-            ensure_roles()
-            user = current_user()
-    except (psycopg.OperationalError, sqlite3.OperationalError) as exc:
+        ready = initialize_auth(MENU_SCHEMA_VERSION)
+        if not ready:
+            initialize_auth.clear()
+        user = current_user() if ready else None
+    except (psycopg.OperationalError, sqlite3.OperationalError, PoolTimeout, RuntimeError) as exc:
         # Authentication must fail closed: never switch to a local credential DB.
         # Do not render database URLs, usernames, or driver exception text.
         st.error("登录服务暂时无法连接数据库，请稍后重试。")
@@ -202,27 +210,23 @@ def login_gate():
         st.stop()
     if user:
         return user
-    # Self-contained global logistics artwork; no external image requests.
-    import base64
-    artwork = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900">
-    <defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="#10243e"/><stop offset="1" stop-color="#245379"/></linearGradient><pattern id="grid" width="80" height="80" patternUnits="userSpaceOnUse"><path d="M80 0H0V80" fill="none" stroke="#8bb4d4" opacity=".12"/></pattern></defs>
-    <rect width="1600" height="900" fill="url(#bg)"/><rect width="1600" height="900" fill="url(#grid)"/>
-    <g fill="#719aba" opacity=".26"><path d="M90 190L155 126 245 114 294 154 380 149 409 209 350 233 319 303 265 313 235 373 190 343 160 270 95 253Z"/><path d="M320 360L405 384 458 450 430 522 389 588 356 655 331 601 345 519 302 441Z"/><path d="M668 178L725 138 812 149 864 195 830 241 745 240 695 271 647 231Z"/><path d="M713 282L824 268 901 327 859 440 790 533 739 473 697 364Z"/><path d="M846 165L968 115 1110 139 1227 113 1398 179 1461 249 1370 294 1286 270 1239 359 1152 330 1118 414 1050 345 970 313 907 237Z"/><path d="M1200 535L1291 484 1392 530 1423 600 1340 640 1227 610Z"/></g>
-    <g fill="none" stroke="#83c9ed" stroke-width="2" opacity=".65" stroke-dasharray="7 8"><path d="M205 267Q720 -90 1240 290"/><path d="M1240 290Q1450 405 1320 565"/><path d="M205 267Q420 110 730 210"/><path d="M320 430Q640 120 1240 290"/><path d="M730 210Q1000 55 1240 290"/></g>
-    <g fill="#ff7845" stroke="#ffd3b9" stroke-width="2"><circle cx="205" cy="267" r="6"/><circle cx="320" cy="430" r="6"/><circle cx="730" cy="210" r="6"/><circle cx="1240" cy="290" r="6"/><circle cx="1320" cy="565" r="6"/></g>
-    <g fill="#c6e0f3" font-family="Arial" font-size="15" letter-spacing="3" opacity=".7"><text x="100" y="730">GLOBAL LOGISTICS</text><text x="1220" y="730">CONNECTED WORLD</text></g>
-    </svg>"""
-    encoded = base64.b64encode(artwork.encode("utf-8")).decode("ascii")
+    # Self-contained macOS-inspired logistics wallpaper, no remote assets.
     st.markdown("""<style>
-    .stApp {background:#10243e url('data:image/svg+xml;base64,""" + encoded + """') center center / cover no-repeat fixed!important}
-    [data-testid="stMainBlockContainer"],.block-container {max-width:420px!important;width:calc(100% - 32px)!important;min-height:100dvh!important;display:flex!important;flex-direction:column!important;justify-content:center!important;padding:24px 0!important;margin:auto!important}
-    [data-testid="stMain"] [data-testid="stForm"] {background:#fff!important;border:1px solid #d8e2ee!important;border-radius:14px!important;padding:26px!important;box-shadow:0 18px 65px #07172866!important}
-    .gtms-login-brand {text-align:center;color:#ff6428;font-size:32px;font-weight:900;letter-spacing:-1px;line-height:1.3}
-    .gtms-login-title {text-align:center;color:#17365a;font-size:19px;font-weight:650;margin:8px 0 2px}
-    .gtms-login-sub {text-align:center;color:#64748b;font-size:12px;margin-bottom:20px}
-    [data-testid="stForm"] label p {color:#334155!important;font-size:13px!important}
-    [data-testid="stFormSubmitButton"] button {width:100%!important;background:#1764ad!important;color:white!important;border:0!important;min-height:42px!important}
-    [data-testid="stFormSubmitButton"] button p {color:white!important}
+    .stApp {background:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201600%20900%22%20preserveAspectRatio%3D%22xMidYMid%20slice%22%3E%0A%3Cdefs%3E%3ClinearGradient%20id%3D%22sea%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20stop-color%3D%22%238dcaff%22%20stop-opacity%3D%22.15%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%2308152b%22%20stop-opacity%3D%22.5%22%2F%3E%3C%2FlinearGradient%3E%3Cpattern%20id%3D%22boxes%22%20width%3D%2246%22%20height%3D%2225%22%20patternUnits%3D%22userSpaceOnUse%22%3E%3Crect%20x%3D%221%22%20y%3D%221%22%20width%3D%2243%22%20height%3D%2222%22%20rx%3D%222%22%20fill%3D%22%239cc7eb%22%20fill-opacity%3D%22.09%22%20stroke%3D%22%23a9d5f5%22%20stroke-opacity%3D%22.45%22%2F%3E%3Cpath%20d%3D%22M8%204V20M15%204V20M22%204V20M29%204V20M36%204V20%22%20stroke%3D%22%23a9d5f5%22%20stroke-opacity%3D%22.16%22%2F%3E%3C%2Fpattern%3E%3C%2Fdefs%3E%0A%3Cg%20fill%3D%22none%22%20stroke%3D%22%23a7d9ff%22%20stroke-width%3D%221.3%22%20opacity%3D%22.24%22%3E%3Cellipse%20cx%3D%22800%22%20cy%3D%22260%22%20rx%3D%22580%22%20ry%3D%22205%22%2F%3E%3Cellipse%20cx%3D%22800%22%20cy%3D%22260%22%20rx%3D%22580%22%20ry%3D%22125%22%2F%3E%3Cellipse%20cx%3D%22800%22%20cy%3D%22260%22%20rx%3D%22580%22%20ry%3D%2245%22%2F%3E%3Cellipse%20cx%3D%22800%22%20cy%3D%22260%22%20rx%3D%22350%22%20ry%3D%22205%22%2F%3E%3Cellipse%20cx%3D%22800%22%20cy%3D%22260%22%20rx%3D%22150%22%20ry%3D%22205%22%2F%3E%3Cpath%20d%3D%22M220%20260H1380M800%2055V465%22%2F%3E%3C%2Fg%3E%0A%3Cg%20fill%3D%22none%22%20stroke%3D%22%23b8e5ff%22%20stroke-width%3D%222%22%20stroke-dasharray%3D%225%209%22%20opacity%3D%22.55%22%3E%3Cpath%20d%3D%22M290%20230Q540%20-30%201080%20155T1400%20320%22%2F%3E%3Cpath%20d%3D%22M290%20230Q670%20410%201080%20155%22%2F%3E%3Cpath%20d%3D%22M1080%20155Q1200%20300%201320%20380%22%2F%3E%3C%2Fg%3E%3Cg%20fill%3D%22%23b9e7ff%22%20opacity%3D%22.8%22%3E%3Ccircle%20cx%3D%22290%22%20cy%3D%22230%22%20r%3D%225%22%2F%3E%3Ccircle%20cx%3D%221080%22%20cy%3D%22155%22%20r%3D%225%22%2F%3E%3Ccircle%20cx%3D%221400%22%20cy%3D%22320%22%20r%3D%225%22%2F%3E%3Ccircle%20cx%3D%221320%22%20cy%3D%22380%22%20r%3D%224%22%2F%3E%3C%2Fg%3E%0A%3Cpath%20d%3D%22M0%20715H1600V900H0Z%22%20fill%3D%22url(%23sea)%22%2F%3E%0A%3Cg%20stroke%3D%22%23a6d2f4%22%20stroke-width%3D%223%22%20fill%3D%22none%22%20opacity%3D%22.38%22%3E%3Cpath%20d%3D%22M40%20690V365H260V690M40%20365L110%20275H340L260%20365M110%20275V690M260%20365L340%20275M340%20275V465M40%20365H400M400%20365V410M400%20410V500%22%2F%3E%3Cpath%20d%3D%22M200%20690V420H390V690M200%20420L260%20340H465L390%20420M260%20340V690M390%20420L465%20340M465%20340V470M200%20420H500M500%20420V535%22%2F%3E%3C%2Fg%3E%0A%3Cg%20opacity%3D%22.75%22%3E%3Cpath%20d%3D%22M-30%20680H465L540%20650L492%20750H45Z%22%20fill%3D%22%23142c49%22%20stroke%3D%22%238bbde8%22%20stroke-opacity%3D%22.7%22%20stroke-width%3D%222%22%2F%3E%3Crect%20x%3D%2255%22%20y%3D%22603%22%20width%3D%22368%22%20height%3D%2275%22%20fill%3D%22url(%23boxes)%22%2F%3E%3Crect%20x%3D%22101%22%20y%3D%22553%22%20width%3D%22276%22%20height%3D%2250%22%20fill%3D%22url(%23boxes)%22%2F%3E%3Cpath%20d%3D%22M18%20675V570H55V675M18%20588H55M30%20570V542%22%20fill%3D%22%2326496a%22%20stroke%3D%22%23a8d5f6%22%20stroke-opacity%3D%22.7%22%20stroke-width%3D%222%22%2F%3E%3C%2Fg%3E%0A%3Cg%20opacity%3D%22.65%22%3E%3Cpath%20d%3D%22M1110%20718H1600V755H1110Z%22%20fill%3D%22%23132b43%22%20stroke%3D%22%238dbce1%22%20stroke-opacity%3D%22.5%22%2F%3E%3Crect%20x%3D%221190%22%20y%3D%22618%22%20width%3D%22414%22%20height%3D%22100%22%20fill%3D%22url(%23boxes)%22%2F%3E%3Crect%20x%3D%221282%22%20y%3D%22568%22%20width%3D%22276%22%20height%3D%2250%22%20fill%3D%22url(%23boxes)%22%2F%3E%3Cpath%20d%3D%22M1210%20618V440H1510V618M1210%20440L1270%20390H1570L1510%20440M1270%20390V618M1510%20440L1570%20390M1430%20440V560%22%20fill%3D%22none%22%20stroke%3D%22%23a6d2f4%22%20stroke-width%3D%223%22%20opacity%3D%22.65%22%2F%3E%3Crect%20x%3D%221090%22%20y%3D%22748%22%20width%3D%22145%22%20height%3D%2249%22%20rx%3D%223%22%20fill%3D%22url(%23boxes)%22%2F%3E%3Cpath%20d%3D%22M1235%20797V758H1260L1285%20780V797Z%22%20fill%3D%22%23315676%22%20stroke%3D%22%23a6d2f4%22%2F%3E%3Cpath%20d%3D%22M1245%20762H1258L1270%20777H1245Z%22%20fill%3D%22%239cc7eb%22%20opacity%3D%22.6%22%2F%3E%3Ccircle%20cx%3D%221115%22%20cy%3D%22800%22%20r%3D%2210%22%20fill%3D%22%230e2036%22%20stroke%3D%22%23a6d2f4%22%2F%3E%3Ccircle%20cx%3D%221265%22%20cy%3D%22800%22%20r%3D%2210%22%20fill%3D%22%230e2036%22%20stroke%3D%22%23a6d2f4%22%2F%3E%3C%2Fg%3E%0A%3Cg%20fill%3D%22none%22%20stroke%3D%22%239bc9ed%22%20opacity%3D%22.18%22%3E%3Cpath%20d%3D%22M0%20775Q200%20765%20400%20775T800%20775T1200%20775T1600%20775%22%2F%3E%3Cpath%20d%3D%22M0%20825Q200%20815%20400%20825T800%20825T1200%20825T1600%20825%22%2F%3E%3Cpath%20d%3D%22M0%20865Q200%20855%20400%20865T800%20865T1200%20865T1600%20865%22%2F%3E%3C%2Fg%3E%0A%3Cg%20fill%3D%22%23c4def3%22%20opacity%3D%22.48%22%20font-family%3D%22Arial%2Csans-serif%22%20font-size%3D%2212%22%20letter-spacing%3D%223%22%3E%3Ctext%20x%3D%2255%22%20y%3D%22850%22%3EOCEAN%20FREIGHT%20%C2%B7%20PORT%20OPERATIONS%3C%2Ftext%3E%3Ctext%20x%3D%221545%22%20y%3D%22850%22%20text-anchor%3D%22end%22%3EGLOBAL%20SHIPPING%20%C2%B7%20INTERMODAL%3C%2Ftext%3E%3C%2Fg%3E%3C%2Fsvg%3E") center center / cover no-repeat,radial-gradient(ellipse at 12% 18%,#3579ba 0%,transparent 46%),radial-gradient(ellipse at 88% 15%,#6253a4 0%,transparent 42%),radial-gradient(ellipse at 76% 90%,#147e8a 0%,transparent 44%),linear-gradient(145deg,#101d38,#172b53 55%,#111e36)!important;background-attachment:fixed!important}
+    [data-testid="stMainBlockContainer"],.block-container {max-width:390px!important;width:calc(100% - 36px)!important;min-height:100dvh!important;display:flex!important;flex-direction:column!important;justify-content:center!important;padding:28px 0!important;margin:auto!important}
+    [data-testid="stMain"] [data-testid="stForm"] {background:rgba(20,32,56,.76)!important;backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);border:1px solid rgba(255,255,255,.24)!important;border-radius:28px!important;padding:32px!important;box-shadow:0 24px 80px rgba(0,0,0,.32)!important}
+    .gtms-login-brand {text-align:center;color:#ff8758;font-size:34px;font-weight:800;letter-spacing:-1.8px;line-height:1.2;margin:4px 0 16px}
+    .gtms-login-title {text-align:center;color:#fff;font-size:24px;font-weight:650;line-height:1.35;margin:0 0 8px}
+    .gtms-login-sub {text-align:center;color:#d4e0f1;font-size:12px;line-height:1.5;margin-bottom:22px}
+    [data-testid="stForm"] label p {color:#e6edf8!important;font-size:13px!important}
+    [data-testid="stForm"] [data-baseweb="input"] {background:#f5f7fc!important;border:1px solid #dbe3ef!important;border-radius:12px!important}
+    [data-testid="stForm"] [data-baseweb="input"] input {color:#17263c!important;background:transparent!important}
+    [data-testid="stForm"] [data-baseweb="input"] button {color:#17263c!important}
+    [data-testid="stFormSubmitButton"] button {width:100%!important;background:#0071e3!important;color:white!important;border:0!important;border-radius:12px!important;min-height:44px!important}
+    [data-testid="stFormSubmitButton"] button:hover {background:#005bbd!important}
+    [data-testid="stFormSubmitButton"] button p {color:white!important;font-size:14px!important}
+    [data-testid="stHeader"] {background:transparent!important}
+    @media(max-width:480px){[data-testid="stMain"] [data-testid="stForm"]{padding:24px!important}}
     </style>""", unsafe_allow_html=True)
     with st.form("user_login", clear_on_submit=True):
         st.markdown('<div class="gtms-login-brand">VEVOR®</div><div class="gtms-login-title">全球运输管理系统</div><div class="gtms-login-sub">Global Transportation Management System</div>', unsafe_allow_html=True)

@@ -7,7 +7,12 @@ from datetime import datetime, timezone
 from io import BytesIO
 from openpyxl import load_workbook
 
+from db_backend import is_neon, read_sql
+
 def ensure(conn):
+    if is_neon():
+        # Schema already provisioned by Neon migration.
+        return
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("""CREATE TABLE IF NOT EXISTS kpi_import_files(
         id INTEGER PRIMARY KEY, month TEXT NOT NULL, source_file TEXT NOT NULL,
@@ -45,17 +50,21 @@ def save(conn,payload,filename,month,replace=False):
     book=load_workbook(BytesIO(payload),read_only=True,data_only=True)
     try:
         with conn:
-            conn.execute("BEGIN IMMEDIATE")
+            if is_neon():
+                conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ("kpi_archive:"+month,))
+            else:
+                conn.execute("BEGIN IMMEDIATE")
             active=conn.execute("SELECT file_id FROM kpi_import_active WHERE month=?",(month,)).fetchone()
             legacy=conn.execute("SELECT 1 FROM kpi_batches_v2 WHERE month=?",(month,)).fetchone()
             if (active or legacy) and not replace:
                 raise ValueError("该月已有数据，请确认切换当前批次。")
             prior=conn.execute("SELECT id,row_count FROM kpi_import_files WHERE month=? AND sha256=?",(month,digest)).fetchone()
             if prior:
-                file_id,total=prior
+                file_id,total=prior[0],prior[1]
             else:
-                cur=conn.execute("INSERT INTO kpi_import_files(month,source_file,sha256,imported_at,workbook) VALUES(?,?,?,?,?)",(month,filename,digest,datetime.now(timezone.utc).isoformat(),payload))
-                file_id=cur.lastrowid
+                sql="INSERT INTO kpi_import_files(month,source_file,sha256,imported_at,workbook) VALUES(?,?,?,?,?)"
+                cur=conn.execute(sql + (" RETURNING id" if is_neon() else ""), (month,filename,digest,datetime.now(timezone.utc).isoformat(),payload))
+                file_id=cur.fetchone()[0] if is_neon() else cur.lastrowid
                 total=0
                 for no,ws in enumerate(book.worksheets,1):
                     conn.execute("INSERT INTO kpi_import_sheets VALUES(?,?,?,?,?,?)",(file_id,no,ws.title,ws.sheet_state,0,ws.max_column or 0))
@@ -85,7 +94,7 @@ def save(conn,payload,filename,month,replace=False):
 def batches(conn):
     ensure(conn)
     import pandas as pd
-    return pd.read_sql_query("""SELECT f.month,f.source_file,f.imported_at,f.row_count FROM kpi_import_active a JOIN kpi_import_files f ON f.id=a.file_id
+    return read_sql("""SELECT f.month,f.source_file,f.imported_at,f.row_count FROM kpi_import_active a JOIN kpi_import_files f ON f.id=a.file_id
         UNION ALL SELECT month,source_file,imported_at,row_count FROM kpi_batches_v2 WHERE month NOT IN (SELECT month FROM kpi_import_active)
         ORDER BY month DESC""",conn)
 
@@ -93,7 +102,7 @@ def business_rows(conn,month,metrics):
     import pandas as pd
     active=conn.execute("SELECT file_id FROM kpi_import_active WHERE month=?",(month,)).fetchone()
     if not active:
-        return pd.read_sql_query("SELECT metric,source_row,payload FROM kpi_raw_rows_v2 WHERE month=? AND metric!='台账' ORDER BY metric,source_row",conn,params=(month,))
+        return read_sql("SELECT metric,source_row,payload FROM kpi_raw_rows_v2 WHERE month=? AND metric!='台账' ORDER BY metric,source_row",conn,params=(month,))
     result=[]
     for metric in metrics:
         sheet=conn.execute("SELECT sheet_no FROM kpi_import_sheets WHERE file_id=? AND name=?",(active[0],metric)).fetchone()

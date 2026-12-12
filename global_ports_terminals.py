@@ -199,8 +199,8 @@ def sync(conn):
     updated,conflicts,unresolved=infer_port_countries(conn,cols,port_fields)
     return len(ports_added),len(terminals_added),updated,conflicts,unresolved
 
-def ensure_sqlite_v2(conn):
-    """Create SQLite-compatible integer-key master tables without replacing data."""
+def ensure_v2(conn):
+    """Create integer-key master tables on SQLite or PostgreSQL without replacing data."""
     conn.execute("""CREATE TABLE IF NOT EXISTS gtms_ports_v2 (
         port_id INTEGER PRIMARY KEY, port_name TEXT NOT NULL,
         country_code TEXT NOT NULL DEFAULT '', unlocode TEXT NOT NULL DEFAULT '',
@@ -253,18 +253,11 @@ def upgrade_v2_geography(conn):
 
 def show_global_ports_terminals(user, db):
     st.title("全球港口与码头管理")
-    st.caption("SQLite 整数主键港口及码头主数据；自动建表，不覆盖既有记录。")
+    st.caption("整数主键港口及码头主数据；自动建表，保留既有记录。")
     with db_connect(db) as conn:
         if is_neon():
-            exists=conn.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name IN ('gtms_ports_v2','gtms_terminals_v2')").fetchall()
-            available={r["table_name"] for r in exists}
-        else:
-            available={r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('gtms_ports_v2','gtms_terminals_v2')").fetchall()}
-        if not is_neon():
-            ensure_sqlite_v2(conn)
-        elif len(available)!=2:
-            st.warning("当前 PostgreSQL 缺少整数主键港口及码头主数据表。")
-            return
+            conn.execute("SELECT pg_advisory_xact_lock(71390261)")
+        ensure_v2(conn)
         upgrade_v2_geography(conn)
         ports=[dict(r) for r in conn.execute("SELECT * FROM gtms_ports_v2 ORDER BY port_id").fetchall()]
         terminals=[dict(r) for r in conn.execute("SELECT * FROM gtms_terminals_v2 ORDER BY terminal_id").fetchall()]
@@ -330,6 +323,8 @@ def show_global_ports_terminals(user, db):
             st.error("国家代码必须为两位英文字母")
             return
         with db_connect(db) as conn:
+            if is_neon():
+                conn.execute("SELECT pg_advisory_xact_lock(71390261)")
             if selection=="新增":
                 next_id=int(conn.execute(f"SELECT COALESCE(MAX({id_field}),0)+1 AS next_id FROM gtms_{'ports' if kind=='港口' else 'terminals'}_v2").fetchone()["next_id"])
             else:
@@ -360,6 +355,8 @@ def show_global_ports_terminals(user, db):
             st.error("请先勾选删除确认")
             return
         with db_connect(db) as conn:
+            if is_neon():
+                conn.execute("SELECT pg_advisory_xact_lock(71390261)")
             if kind=="港口":
                 refs=conn.execute("SELECT COUNT(*) AS n FROM gtms_terminals_v2 WHERE port_id=?",(int(selection),)).fetchone()["n"]
                 canonical=conn.execute("SELECT COUNT(*) AS n FROM gtms_ports_v2 WHERE canonical_port_id=? AND port_id<>?",(int(selection),int(selection))).fetchone()["n"]
