@@ -17,7 +17,7 @@ from global_overview import show_global_overview, is_us_country
 from theme import apply_theme
 import auth
 # Streamlit may retain imported modules across source updates.
-if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-3":
+if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-9":
     reload(auth)
 from auth import login_gate, manage_users, change_own_password, manage_roles, permitted_modules, is_admin
 from database_backup import show_database_backup
@@ -32,7 +32,6 @@ from drayage_master import show_drayage_master
 import postport_do_assignment
 import monthly_capacity
 from contract_rates import show_contract_rates
-from logistics_ai import show_logistics_ai
 # Keep navigation independent of hot-reloaded arrival module attributes.
 import arrival_workbench
 COUNTRY_LABELS = {"US":"美国","CA":"加拿大","AU":"澳洲","MX":"墨西哥","EU":"欧洲与英国"}
@@ -66,12 +65,12 @@ show_intelligent_lfd = intelligent_operations.show_intelligent_lfd
 show_ai_fee_review = intelligent_operations.show_ai_fee_review
 show_supplier_pickup_performance = intelligent_operations.show_supplier_pickup_performance
 
-APP_VERSION = "5.0"
+APP_VERSION = "6.0"
 APP_NAME = "VevorTMS"
 st.set_page_config(page_title=f"司顺国际物流港后运营工作台 · {APP_NAME} {APP_VERSION}", page_icon="🚢", layout="wide")
 apply_theme()
 
-@st.cache_data(show_spinner=False, ttl=60)
+@st.cache_data(show_spinner=False, ttl=7200)
 def read_db(mtime):
     with db_connect(DB) as conn:
         return read_sql("SELECT * FROM containers", conn)
@@ -111,23 +110,43 @@ def grid(data, key="default"):
 
 user = login_gate()
 
+def render_sidebar_account():
+    from html import escape
+    username = escape(str(user["username"]))
+    role = escape(str(user["role"]))
+    initial = escape(str(user["username"])[:1].upper() or "U")
+    backend = "Neon PostgreSQL" if is_neon() else "SQLite"
+    with st.container(key="gtms_account_footer"):
+        st.markdown(f'<div class="gtms-account"><div class="gtms-avatar">{initial}</div><div class="gtms-account-text"><strong>{username}</strong><span>{role}</span></div></div>', unsafe_allow_html=True)
+        if st.button("退出登录", key="logout_user", icon=":material/logout:", use_container_width=True):
+            st.session_state.pop("auth_username", None)
+            st.session_state.pop("gtms_active_module", None)
+            st.session_state.pop("sqlite_backup_zip", None)
+            st.session_state.pop("sqlite_backup_filename", None)
+            st.rerun()
+        st.markdown(f'<div class="gtms-version"><span>Version {escape(str(APP_VERSION))}</span><span title="当前配置的数据库类型（非实时健康检查）"><i></i>{backend}</span></div>', unsafe_allow_html=True)
+
 with st.sidebar:
-    st.markdown('<div class="vevor-sidebar-logo">VEVOR®</div>', unsafe_allow_html=True)
-    st.caption(f"{APP_NAME} {APP_VERSION} · SQLite")
-    st.caption(f'{user["username"]} · {user["role"]}')
+    st.markdown('<div class="vevor-sidebar-logo">VEVOR® <b class="gtms-brand-suffix">TMS</b><span>全球运输管理系统</span></div>', unsafe_allow_html=True)
     # Business domains; labels are kept separate from legacy handlers.
     navigation = auth.MODULES
     allowed_modules = permitted_modules(user)
     visible_domains = [domain for domain in navigation if any(item in allowed_modules for item in navigation[domain])]
     # Tree navigation: expand/collapse first-level groups and click child pages.
-    icons = {
-        "港后运营管理": "01", "国际物流KPI绩效管理": "02", "港后拖车行结算管理": "03",
-        "企业主数据管理": "04",
-        "系统管理": "05",
+    icons = {domain: f"{i:02d}" for i, domain in enumerate(navigation, 1)}
+    short_labels = {
+        "港口与铁路到站动态监控中心-美国": "到港 / 到站监控 · 美国",
+        "港口与铁路到站动态监控中心-加拿大": "到港 / 到站监控 · 加拿大",
+        "港口与铁路到站动态监控中心-澳洲": "到港 / 到站监控 · 澳洲",
+        "港口与铁路到站动态监控中心-墨西哥": "到港 / 到站监控 · 墨西哥",
+        "港口与铁路到站动态监控中心-欧洲与英国": "到港 / 到站监控 · 欧洲与英国",
+        "美国港后供应商计划与执行管理": "美国供应商计划与执行",
+        "国际物流服务商KPI数据导入": "KPI 数据导入",
     }
     available_modules = [item for group in visible_domains for item in navigation[group] if item in allowed_modules]
     if not available_modules:
         st.warning("当前角色尚未开放业务页面，请联系系统管理员授权。")
+        render_sidebar_account()
         st.stop()
     if st.session_state.get("gtms_active_module") not in available_modules:
         st.session_state["gtms_active_module"] = "港后运营工作台-美国" if "港后运营工作台-美国" in available_modules else available_modules[0]
@@ -142,7 +161,7 @@ with st.sidebar:
                     continue
                 active = item == module
                 if st.button(
-                    f'{"▏ " if active else ""}{item}',
+                    f'{"▏ " if active else ""}{short_labels.get(item, item)}',
                     key=f"gtms_tree_{domain}_{item}",
                     use_container_width=True,
                     type="primary" if active else "secondary",
@@ -174,13 +193,7 @@ with st.sidebar:
         }
         view = st.selectbox("工作台视图", list(workbench_views), key="gtms_workbench_view")
         page = workbench_views[view]
-    st.divider()
-    if st.button("↪ 退出登录", key="logout_user", use_container_width=True):
-        st.session_state.pop("auth_username", None)
-        st.session_state.pop("gtms_active_module", None)
-        st.session_state.pop("sqlite_backup_zip", None)
-        st.session_state.pop("sqlite_backup_filename", None)
-        st.rerun()
+    render_sidebar_account()
 
 # Pages without a migrated backend are visible as planned modules, not fake data forms.
 planned_modules = {
@@ -191,10 +204,6 @@ if module not in allowed_modules:
     st.error("当前账号无权访问此模块。")
     st.stop()
 
-if page == "港前供应商绩效管理":
-    st.title(page)
-    st.info("功能建设中。将使用国际物流服务商KPI统一原始数据中心；考核规则尚待确认。")
-    st.stop()
 
 if page == "国际物流服务商KPI数据导入":
     from kpi_import_page import show_monthly_supplier_import
@@ -227,10 +236,6 @@ if page == "船司管理":
 
 if page == "角色管理":
     manage_roles(user)
-    st.stop()
-
-if page == "物流AI助理":
-    show_logistics_ai(user, DB)
     st.stop()
 
 if page == "拖车行合同管理":
@@ -306,13 +311,16 @@ if page == "数据管理":
         st.error("权限不足：仅管理员可访问数据管理及上传业务数据。")
         st.stop()
     st.subheader("业务数据管理")
-    st.warning("当前使用 SQLite：Streamlit Cloud 实例本地文件不保证持久保存，重启或重新部署后可能丢失。请定期从「系统数据备份」下载备份。")
+    if is_neon():
+        st.info("当前使用 Neon PostgreSQL。导入将替换海柜业务表，请先备份。")
+    else:
+        st.warning("当前使用 SQLite：Streamlit Cloud 实例本地文件不保证持久保存，重启或重新部署后可能丢失。请定期从「系统数据备份」下载备份。")
     if not is_neon() and not os.path.exists(DB):
         st.info("尚未导入业务数据。请先上传源文件。")
     else:
         with db_connect(DB) as conn:
             has_containers = conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='containers'"
+                ("SELECT 1 FROM information_schema.tables WHERE table_schema=\'public\' AND table_name=\'containers\'" if is_neon() else "SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=\'containers\'")
             ).fetchone()
             if has_containers:
                 st.metric("当前数据库记录数", conn.execute("SELECT COUNT(*) FROM containers").fetchone()[0])
@@ -335,11 +343,11 @@ if page == "数据管理":
             os.unlink(path)
     st.stop()
 
-CAPACITY_PAGE = "美国港后供应商产能与计划管理"
+CAPACITY_PAGE = "美国港后供应商计划与执行管理"
 if page == CAPACITY_PAGE:
     with db_connect(DB) as conn:
         has_containers = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='containers'"
+            ("SELECT 1 FROM information_schema.tables WHERE table_schema=\'public\' AND table_name=\'containers\'" if is_neon() else "SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=\'containers\'")
         ).fetchone()
     if has_containers:
         data = read_db("neon" if is_neon() else os.path.getmtime(DB))
@@ -357,7 +365,7 @@ if not is_neon():
     if os.path.exists(DB):
         with db_connect(DB) as conn:
             has_containers = conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='containers'"
+                ("SELECT 1 FROM information_schema.tables WHERE table_schema=\'public\' AND table_name=\'containers\'" if is_neon() else "SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=\'containers\'")
             ).fetchone()
     if not has_containers:
         st.warning("当前 SQLite 尚无业务数据库。请管理员进入「业务数据导入管理」上传原始业务数据。")
@@ -375,11 +383,10 @@ if (~valid_orders).any() or duplicate_orders.any():
 df = df.loc[valid_orders].copy()
 df["排柜单号"] = order_keys.loc[df.index]
 df = df.drop_duplicates(subset=["排柜单号"], keep="last").copy()
-
 if page == "端到端国际物流时效分析":
     import transit_time
     from importlib import reload as reload_transit_module
-    if getattr(transit_time, "TRANSIT_SCHEMA_VERSION", None) != "2026.12.10-quarterly-2":
+    if getattr(transit_time, "TRANSIT_SCHEMA_VERSION", None) != "2026.12.11-dashboard-1":
         reload_transit_module(transit_time)
     transit_time.show_transit_time(df, region, is_us_country, include_return=True)
     st.stop()
