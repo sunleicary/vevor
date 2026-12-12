@@ -149,6 +149,13 @@ div[class*="st-key-overview_metric_"] button p strong {font-size:28px!important;
 [data-testid="stSidebar"] .st-key-gtms_account_footer [data-testid="stMarkdownContainer"]:has(.gtms-account) {min-height:48px!important;display:flow-root!important}
 [data-testid="stSidebar"] .st-key-logout_user {margin-top:8px!important}
 [data-testid="stSidebar"] .st-key-gtms_account_footer {min-height:0!important}
+
+/* Left-aligned navigation labels, including nested Streamlit button content. */
+[data-testid="stSidebar"] [class*="st-key-gtms_tree_"] button {justify-content:flex-start!important;text-align:left!important;padding-left:12px!important}
+[data-testid="stSidebar"] [class*="st-key-gtms_tree_"] button > div {justify-content:flex-start!important;align-items:flex-start!important;text-align:left!important;width:100%!important}
+[data-testid="stSidebar"] [class*="st-key-gtms_tree_"] button p {text-align:left!important;width:100%!important;margin:0!important}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary {justify-content:flex-start!important;text-align:left!important}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary p {text-align:left!important}
 </style>'''
 
 def _numbered_display(renderer):
