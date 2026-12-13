@@ -730,13 +730,15 @@ elif page == "运营总览":
             ]
             selected_metric_key = f"overview_selected_metric_{module}_{i}"
             st.markdown("#### 01 · 货柜运营总览")
+            st.caption("颜色说明：🔴 超期/紧急风险 · 🟠 预警/待核实 · 🔵 正常运营/今日执行 · 🟢 已完成节点 · 灰色 无待办或无记录")
             metric_groups = [list(range(len(metric_masks)))]
             def render_overview_cards(indices):
                 for col, metric_idx in zip(st.columns(len(indices)), indices):
                     label, mask = metric_masks[metric_idx]
                     count = int(mask.sum())
+                    tone = {3: "critical", 7: "warning", 8: "warning", 4: "success", 5: "success", 6: "success"}.get(metric_idx, "normal")
                     with col:
-                        if st.button(f"{label}\n\n**{count:,}**", key=f"overview_metric_{i}_{metric_idx}",
+                        if st.button(f"{label}\n\n**{count:,}**", key=f"overview_metric_{i}_{metric_idx}_{tone}",
                                      help=f"点击查看「{label}」的 {count:,} 条货柜记录",
                                      disabled=count == 0, use_container_width=True):
                             st.session_state[selected_metric_key] = (
@@ -761,11 +763,12 @@ elif page == "运营总览":
             todo_key = f"overview_todo_selected_{module}_{i}"
             for group_idx, (col, (group_label, fields)) in enumerate(zip(st.columns(3), todo_groups)):
                 with col:
-                    with st.container(border=True, key=f"overview_todo_group_{i}_{group_idx}"):
+                    with st.container(border=True, key=f"overview_todo_group_{i}_{group_idx}_{['urgent', 'execution', 'review'][group_idx]}"):
                         st.markdown(f"##### {group_label}")
                         for field_idx, field in enumerate(fields):
                             count = int(todo[field].sum())
-                            if st.button(f"{field}  ·  **{count:,}**  ›", key=f"overview_todo_row_{i}_{group_idx}_{field_idx}", use_container_width=True, disabled=count == 0):
+                            tone = "critical" if group_idx == 0 else ("warning" if group_idx == 2 or field == "可提未约仓" else "execution")
+                            if st.button(f"{field}  ·  **{count:,}**  ›", key=f"overview_todo_row_{i}_{group_idx}_{field_idx}_{tone}", use_container_width=True, disabled=count == 0):
                                 st.session_state[todo_key] = None if st.session_state.get(todo_key) == field else field
                                 st.rerun()
             if st.button("查看全部待办", key=f"overview_todo_all_{i}", disabled=todo_total == 0):
