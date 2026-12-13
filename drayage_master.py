@@ -69,8 +69,9 @@ def show_drayage_master(user,db):
         st.warning("业务表未同时包含「港前拖车行」与「港后拖车行」，缺失字段的供应商无法自动同步。")
     tab1,tab2=st.tabs(["查询主数据","业务来源映射"])
     with tab1:
-        stage=st.selectbox("业务环节",["全部",*STAGES])
-        query=st.text_input("搜索名称、代码、区域、联系人")
+        with st.expander("筛选条件", expanded=False):
+            stage=st.selectbox("业务环节",["全部",*STAGES])
+            query=st.text_input("搜索名称、代码、区域、联系人")
         filtered=[r for r in records if (stage=="全部" or r["stage"]==stage) and query.casefold() in " ".join(str(r.get(k,"")) for k in ("supplier_name","supplier_code","country_code","state_code","operating_region_code","contact_name")).casefold()]
         st.dataframe(pd.DataFrame(filtered),hide_index=True,use_container_width=True)
         st.download_button("导出全部拖车行",pd.DataFrame(records).to_csv(index=False).encode("utf-8-sig"),"gtms_drayage_suppliers.csv","text/csv")
