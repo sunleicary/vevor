@@ -3,7 +3,7 @@ import pandas as pd
 import streamlit as st
 import altair as alt
 
-TRANSIT_SCHEMA_VERSION = "2026.12.13-diagnosis-4"
+TRANSIT_SCHEMA_VERSION = "2026.12.13-diagnosis-5"
 
 REGIONS = ["洛杉矶 LA/LB", "新泽西 NJ", "萨凡纳 SAV", "休斯顿 HOU", "芝加哥 CHI", "亚特兰大 ATL"]
 CHINA_PORT = re.compile(r"中国|上海|宁波|舟山|深圳|盐田|蛇口|青岛|天津|新港|厦门|广州|南沙|大连|福州|太仓|连云港|汕头|珠海|黄埔|上海港|shanghai|ningbo|zhoushan|shenzhen|yantian|shekou|qingdao|tianjin|xingang|xiamen|guangzhou|nansha|dalian|fuzhou|taicang|lianyungang|shantou|zhuhai|huangpu|china|^CN[ A-Z]{3,4}$", re.I)
@@ -85,7 +85,8 @@ def show_postport_diagnosis(period):
     if not quarters:
         st.info("当前业务筛选范围无有效送仓季度。")
         return
-    quarter = st.selectbox("诊断季度", quarters, key="postport_diagnosis_quarter")
+    quarter_col, target_col = st.columns(2)
+    quarter = quarter_col.selectbox("诊断季度", quarters, key="postport_diagnosis_quarter")
     x = x.loc[x["诊断季度"].eq(quarter)].copy()
     st.caption(f"诊断范围：{quarter} · 按实际送仓日期 · 仅统计本季度货柜；尚未结束的季度为截至当前台账的累计数据。")
     for name, a, b in zip(stages,[arrival,discharge,pickup],[discharge,pickup,delivery]):
@@ -95,7 +96,7 @@ def show_postport_diagnosis(period):
     if x.empty:
         st.info("当前筛选无有效港后送仓记录。")
         return
-    benchmark = st.number_input("港后送仓目标（天，分析假设）",min_value=0.0,value=5.0,step=0.5,key="postport_diagnosis_target")
+    benchmark = target_col.number_input("港后送仓目标（天，分析假设）",min_value=0.0,value=5.0,step=0.5,key="postport_diagnosis_target")
     st.markdown(f"### {quarter} 核心结论 · 美国大盘拖累归因")
     total = len(x)
     overall = x["港后送仓天数"].mean()
@@ -105,20 +106,27 @@ def show_postport_diagnosis(period):
     attribution = attribution.sort_values("大盘净影响天数",ascending=False)
     dragging = attribution.loc[attribution["大盘净影响天数"].gt(0)]
     st.caption("归因基准为可调整目标；净影响 = 柜量占比 ×（平均时效 − 目标）。各区域净影响之和等于美国平均时效减目标；负值表示抵消拖累。")
-    st.metric("美国港后送仓平均时效",f"{overall:.2f} 天",delta=f"{overall-benchmark:+.2f} 天 vs 目标",delta_color="inverse")
+    k1,k2,k3,k4 = st.columns(4)
+    k1.metric("港后送仓均值",f"{overall:.2f} 天",delta=f"{overall-benchmark:+.2f} 天 vs 目标",delta_color="inverse")
+    k2.metric("有效柜量",f"{total:,}")
+    k3.metric("目标时效",f"{benchmark:.1f} 天")
+    k4.metric("拖累区域",len(dragging))
     if dragging.empty:
         st.success("当前筛选范围没有平均时效高于目标的区域。")
     else:
-        st.error("拖累大盘的区域（按净影响排序）："+ "；".join(f"{r} +{v['大盘净影响天数']:.2f}天（均值{v['平均天数']:.2f}天，{int(v['柜量'])}柜）" for r,v in dragging.iterrows()))
+        st.error("主要拖累区域："+ "、".join(dragging.index))
+    def impact_style(frame):
+        return frame.style.format({"平均天数":"{:.2f}","大盘净影响天数":"{:+.2f}","柜量占比":"{:.1%}"},na_rep="—").applymap(lambda v: "color: #b91c1c; font-weight: 600" if v>0 else "color: #15803d" if v<0 else "",subset=["大盘净影响天数"])
+    st.markdown("**区域贡献排名**")
+    st.dataframe(impact_style(attribution),use_container_width=True,height=250)
     if "港后拖车行" in x:
         suppliers = x.assign(供应商=x["港后拖车行"].fillna("未记录").astype(str).str.strip().replace("","未记录")).groupby(["区域","供应商"])["港后送仓天数"].agg(柜量="count",平均天数="mean")
         suppliers["大盘净影响天数"] = suppliers["柜量"]/total*(suppliers["平均天数"]-benchmark)
         suppliers = suppliers.sort_values("大盘净影响天数",ascending=False)
-        for region in dragging.index:
-            rows = suppliers.loc[region]
-            bad = rows.loc[rows["大盘净影响天数"].gt(0)]
-            if not bad.empty:
-                st.warning(region+"：主要拖累供应商："+ "；".join(f"{name} +{v['大盘净影响天数']:.2f}天（{int(v['柜量'])}柜，均值{v['平均天数']:.2f}天）" for name,v in bad.head(5).iterrows()))
+        st.markdown("**重点区域 · 主要拖累供应商**")
+        top = suppliers.reset_index()
+        top = top.loc[top["区域"].isin(dragging.index) & top["大盘净影响天数"].gt(0)].groupby("区域",sort=False).head(5)
+        st.dataframe(impact_style(top),hide_index=True,use_container_width=True,height=min(320,38+35*len(top)))
         with st.expander("查看区域及供应商完整净影响排名"):
             st.dataframe(attribution.round(3),use_container_width=True)
             st.dataframe(suppliers.round(3),use_container_width=True)
@@ -130,11 +138,12 @@ def show_postport_diagnosis(period):
     stats = stats.join(stage_means).join(complete.groupby("区域").size().rename("完整分段柜量"))
     stats["完整分段柜量"] = stats["完整分段柜量"].fillna(0).astype(int)
     stats["分段覆盖率(%)"] = stats["完整分段柜量"]/stats["有效柜量"]*100
-    st.dataframe(stats.round(2),use_container_width=True)
-    if not stage_means.empty:
-        chart = stage_means.reset_index().melt(id_vars="区域",var_name="环节",value_name="天数")
-        st.altair_chart(alt.Chart(chart).mark_bar().encode(x=alt.X("区域:N",title=None),y=alt.Y("天数:Q",stack="zero"),color="环节:N",tooltip=["区域","环节","天数"]).properties(height=250),use_container_width=True)
-    selected = st.multiselect("重点诊断区域",REGIONS,default=list(dragging.index) or [REGIONS[0],REGIONS[2]],key="postport_diagnosis_regions")
+    with st.expander("分段时效及数据覆盖率"):
+        st.dataframe(stats.round(2),use_container_width=True)
+        if not stage_means.empty:
+            chart = stage_means.reset_index().melt(id_vars="区域",var_name="环节",value_name="天数")
+            st.altair_chart(alt.Chart(chart).mark_bar().encode(x=alt.X("区域:N",title=None),y=alt.Y("天数:Q",stack="zero"),color="环节:N",tooltip=["区域","环节","天数"]).properties(height=220),use_container_width=True)
+    selected = [st.selectbox("下钻诊断区域",list(dragging.index)+[r for r in REGIONS if r not in dragging.index],key="postport_diagnosis_region_single")]
     advice = {"到港站至卸柜":"核查码头卸船/铁路卸柜计划及实际卸柜反馈。","卸柜至提柜":"核查放行、Available、Hold、预约及拖车产能；结合LFD优先提柜。","提柜至送仓":"核查仓库预约、接收产能、堆场停留及运输调度。"}
     for region in selected:
         q = x.loc[x["区域"].eq(region)].copy()
@@ -153,7 +162,7 @@ def show_postport_diagnosis(period):
         for field in ["港后拖车行","实际送货仓","船公司","卸货港"]:
             if field not in q: continue
             grouped = q.groupby(q[field].fillna("未记录").astype(str).replace("","未记录")).agg(柜量=("港后送仓天数","size"),平均天数=("港后送仓天数","mean"),P90=("港后送仓天数",lambda s:s.quantile(.9)),超目标柜天=("超目标柜天","sum")).sort_values("超目标柜天",ascending=False)
-            with st.expander(field+" · 超目标贡献排名",expanded=field in ["港后拖车行","实际送货仓"]):
+            with st.expander(field+" · 超目标贡献排名",expanded=False):
                 st.dataframe(grouped.round(2),use_container_width=True)
         fields = ["排柜单号","箱号","港后拖车行","实际送货仓","卸货港ATA日期","ATA日期","目的港/站卸柜日期","进口实际提箱时间","实际送仓时间","港后送仓天数"]+stages+["超目标柜天"]
         detail = q.sort_values("超目标柜天",ascending=False)[[f for f in fields if f in q]]
@@ -222,8 +231,9 @@ def show_transit_time(data, region_fn, us_fn, include_return=False):
     period = z.loc[z["月份"].between(start,end)].copy()
     valid = period.loc[period["数据状态"].eq("有效")].copy()
     st.caption(f"当前筛选范围日期缺失（无法归月）：{int(z['月份'].isna().sum()):,} 柜；期间无效或未完成：{len(period)-len(valid):,} 柜。")
-    st.markdown("#### 核心运营指标")
-    st.caption(f"{start} — {end}  |  {basis}  |  美国六区")
+    overview_cards = st.expander("其他报表 · 核心运营指标", expanded=False)
+    overview_cards.markdown("#### 核心运营指标")
+    overview_cards.caption(f"{start} — {end}  |  {basis}  |  美国六区")
     cards = [("有效柜量", f"{len(valid):,}", "柜"),
              ("全程时效（不含还空）", valid["全程时效"].mean(), "天")]
     if include_return:
@@ -232,7 +242,7 @@ def show_transit_time(data, region_fn, us_fn, include_return=False):
     if include_return:
         cards += [("港后全程（含还空）", valid["港后完整作业时效"].mean(), "天")]
     cards += [("有效记录占比", f"{len(valid)/len(period):.1%}" if len(period) else "—", "期间记录")]
-    for col, (label, value, unit) in zip(st.columns(len(cards)), cards):
+    for col, (label, value, unit) in zip(overview_cards.columns(len(cards)), cards):
         with col:
             with st.container(border=True):
                 st.metric(label, value if isinstance(value,str) else (f"{value:.1f}" if pd.notna(value) else "—"))
@@ -286,7 +296,8 @@ def show_transit_time(data, region_fn, us_fn, include_return=False):
         if include_return:
             sections += [("港后全程时效分析（含还空）", "港后完整作业时效", "实际还柜日期 − 港口/铁路站ATA", "postport_return"),
                          ("港后还空时效分析", "送仓至还空时效", "实际还柜日期 − 实际送仓时间", "return")]
-        for title, metric, formula, slug in sections:
+        metric_choice = st.selectbox("月度分析指标",[s[0] for s in sections],key="transit_month_metric")
+        for title, metric, formula, slug in [s for s in sections if s[0]==metric_choice]:
             st.subheader(title)
             st.caption(formula)
             values = valid.pivot_table(index="月份",columns="区域",values=metric,aggfunc="mean").reindex(index=month_index,columns=REGIONS)
@@ -309,7 +320,8 @@ def show_transit_time(data, region_fn, us_fn, include_return=False):
         quarter_metrics = [("港后送仓时效", "港后时效", "postport")]
         if include_return:
             quarter_metrics += [("港后全程时效（含还空）", "港后完整作业时效", "postport_return"), ("港后还空时效", "送仓至还空时效", "return")]
-        for title, metric, slug in quarter_metrics:
+        quarter_choice = st.selectbox("季度分析指标",[s[0] for s in quarter_metrics],key="transit_quarter_metric")
+        for title, metric, slug in [s for s in quarter_metrics if s[0]==quarter_choice]:
             st.subheader(title)
             grouped = qdata.groupby("季度")[metric]
             values = qdata.pivot_table(index="季度", columns="区域", values=metric, aggfunc="mean").reindex(index=quarter_index, columns=REGIONS)
@@ -340,4 +352,4 @@ def show_transit_time(data, region_fn, us_fn, include_return=False):
         st.download_button("导出货柜明细 CSV",detail.to_csv(index=False).encode("utf-8-sig"),"transit_return_detail.csv" if include_return else "transit_detail.csv","text/csv")
     with tabs[0]:
         show_postport_diagnosis(period)
-    st.download_button("导出月度平均时效 CSV",monthly.round(1).to_csv().encode("utf-8-sig"),"transit_return_monthly.csv" if include_return else "transit_monthly.csv","text/csv")
+    tabs[2].download_button("导出月度平均时效 CSV",monthly.round(1).to_csv().encode("utf-8-sig"),"transit_return_monthly.csv" if include_return else "transit_monthly.csv","text/csv")
