@@ -27,8 +27,7 @@ def show_container_detail(data, default_rows=None, period_label="全部日期", 
             st.session_state[key(name)] = value
         st.session_state[key("criteria")] = None
         st.session_state[key("position")] = 0
-    with st.container(border=True):
-        st.markdown("**货柜查询**")
+    with st.expander("筛选条件 · 货柜查询", expanded=False):
         with st.form(key("form")):
             a,b,c,d,e,f = st.columns([1.15,2.1,1.2,1.2,1.3,0.75], vertical_alignment="bottom")
             field = a.selectbox("查询字段", list(fields), key=key("field"))
