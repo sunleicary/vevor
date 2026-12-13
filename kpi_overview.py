@@ -22,17 +22,18 @@ def show_kpi_overview(df):
     for field in ["ETA日期", "LFD", "进口实际提箱时间", "实际送仓时间", "实际还柜日期"]:
         data[field + "_kpi_dt"] = pd.to_datetime(data[field], errors="coerce", format="mixed")
     regions = sorted(data["区域"].dropna().unique().tolist())
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        region = st.selectbox("运营区域", ["全部区域"] + regions, key="kpi_region")
-    scoped = data if region == "全部区域" else data[data["区域"].eq(region)]
-    with c2:
-        vendor = st.selectbox("港后拖车供应商",
-                              ["全部供应商"] + sorted(scoped["供应商"].unique().tolist()),
-                              key="kpi_vendor")
-    with c3:
-        dates = st.date_input("ETA统计区间", (date.today()-timedelta(days=14), date.today()+timedelta(days=14)),
-                              key="kpi_eta_dates")
+    with st.expander("筛选条件", expanded=False):
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            region = st.selectbox("运营区域", ["全部区域"] + regions, key="kpi_region")
+        scoped = data if region == "全部区域" else data[data["区域"].eq(region)]
+        with c2:
+            vendor = st.selectbox("港后拖车供应商",
+                                  ["全部供应商"] + sorted(scoped["供应商"].unique().tolist()),
+                                  key="kpi_vendor")
+        with c3:
+            dates = st.date_input("ETA统计区间", (date.today()-timedelta(days=14), date.today()+timedelta(days=14)),
+                                  key="kpi_eta_dates")
     if vendor != "全部供应商":
         scoped = scoped[scoped["供应商"].eq(vendor)]
     if len(dates) != 2:
