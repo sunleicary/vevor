@@ -28,10 +28,11 @@ def show_drayage_suppliers(user):
         count = sum(entry_stage == stage for entry_stage, _ in assigned)
         column.metric(f"{stage} · 当前库供应商", count)
 
-    stage_col, status_col, search_col = st.columns(3)
-    stage = stage_col.selectbox("业务环节", ("全部", *STAGES))
-    status = status_col.selectbox("档案状态", ("全部", *STATUSES))
-    keyword = search_col.text_input("搜索供应商名称").strip().casefold()
+    with st.expander("筛选条件", expanded=False):
+        stage_col, status_col, search_col = st.columns(3)
+        stage = stage_col.selectbox("业务环节", ("全部", *STAGES))
+        status = status_col.selectbox("档案状态", ("全部", *STATUSES))
+        keyword = search_col.text_input("搜索供应商名称").strip().casefold()
     matched = [
         profile for profile in profiles
         if (stage == "全部" or profile["stage"] == stage)
