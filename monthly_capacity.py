@@ -932,10 +932,11 @@ def show_warehouse_detail_comparison(containers, periods):
     previous = (today.replace(day=1)-timedelta(days=1)).strftime("%Y-%m")
     years = sorted(set(range(today.year-5,today.year+2)) | {int(a[:4]) for a,b,_ in periods} | {int(b[:4]) for a,b,_ in periods})
     months = [f"{y:04d}-{m:02d}" for y in years for m in range(1,13)]
-    left,right = st.columns(2)
-    start = left.selectbox("开始月份",months,index=months.index(previous),key="warehouse_detail_start")
-    ends = [m for m in months if m>=start]
-    end = right.selectbox("结束月份",ends,index=ends.index(previous) if previous in ends else 0,key=f"warehouse_detail_end_{start}")
+    with st.expander("筛选条件", expanded=False):
+        left,right = st.columns(2)
+        start = left.selectbox("开始月份",months,index=months.index(previous),key="warehouse_detail_start")
+        ends = [m for m in months if m>=start]
+        end = right.selectbox("结束月份",ends,index=ends.index(previous) if previous in ends else 0,key=f"warehouse_detail_end_{start}")
     st.caption("仓库计划占比继承所属区域有效计划；实际占比按各仓库独立计算，不代表独立仓库合同承诺。")
     required = {"实际送货仓","实际送仓时间","排柜单号","港后拖车行"}
     if not required.issubset(containers.columns):
@@ -968,10 +969,11 @@ def show_warehouse_detail_comparison(containers, periods):
         with st.expander("待确认区域货柜"):
             st.dataframe(unknown[["排柜单号","实际送货仓","港后拖车行"]],hide_index=True)
     st.caption(f"日期缺失：{missing:,} 柜；无有效计划的仓库保留实际占比，计划及差额留空。")
-    region = st.selectbox("运营区域",["全部区域"]+list(WAREHOUSE_REGIONS),key="warehouse_detail_region")
-    visible = report if region=="全部区域" else report.loc[report["区域"].eq(region)]
-    warehouses = sorted(visible["海外仓"].unique())
-    selected = st.selectbox("海外仓",["全部海外仓"]+warehouses,key="warehouse_detail_name")
+    with st.expander("筛选条件", expanded=False):
+        region = st.selectbox("运营区域",["全部区域"]+list(WAREHOUSE_REGIONS),key="warehouse_detail_region")
+        visible = report if region=="全部区域" else report.loc[report["区域"].eq(region)]
+        warehouses = sorted(visible["海外仓"].unique())
+        selected = st.selectbox("海外仓",["全部海外仓"]+warehouses,key="warehouse_detail_name")
     if selected!="全部海外仓":
         visible = visible.loc[visible["海外仓"].eq(selected)]
     st.dataframe(visible.style.format({"仓库总柜量":"{:,.0f}","实际柜量":"{:,.0f}","计划分配占比":"{:.2f}%","实际分配占比":"{:.2f}%","占比差额（百分点）":"{:+.2f}"},na_rep="—").map(lambda v: "color:#167347" if pd.notna(v) and v>0 else "color:#B42318" if pd.notna(v) and v<0 else "",subset=["占比差额（百分点）"]),hide_index=True,use_container_width=True)
@@ -1032,29 +1034,30 @@ def show_warehouse_delivery_query(containers, periods):
         return
     today = date.today()
     previous = today.replace(day=1)-timedelta(days=1)
-    a,b = st.columns(2)
-    start = a.date_input("开始送仓日期",previous.replace(day=1),key="delivery_query_start")
-    end = b.date_input("结束送仓日期",previous,key="delivery_query_end")
-    if not start or not end or start>end:
-        st.warning("请选择有效日期范围。")
-        return
-    z = containers.copy()
-    z["港后拖车行"] = z["港后拖车行"].map(lambda v:"其他" if str(v).strip()=="深圳云翔国际货运代理有限公司" else v)
-    z["区域"] = z.apply(warehouse_allocation_region,axis=1)
-    _,detail,_ = allocation_comparison(z,start.strftime("%Y-%m"),{},"实际送仓时间",False,WAREHOUSE_REGIONS,end_month=end.strftime("%Y-%m"))
-    dates = pd.to_datetime(detail["实际送仓时间"],errors="coerce",format="mixed").dt.normalize()
-    detail = detail.loc[dates.between(pd.Timestamp(start),pd.Timestamp(end))].copy()
-    detail["实际送货仓"] = detail["实际送货仓"].fillna("未记录").astype(str).str.strip().replace("","未记录")
-    a,b = st.columns(2)
-    region = a.selectbox("运营区域",["全部区域"]+list(WAREHOUSE_REGIONS.values())+["待确认"],key="delivery_query_region")
-    scope = detail if region=="全部区域" else detail.loc[detail["区域"].eq(region)]
-    warehouses = sorted(scope["实际送货仓"].unique())
-    warehouse = b.selectbox("实际送货仓",["全部海外仓"]+warehouses,key="delivery_query_warehouse_"+region)
-    scope = scope if warehouse=="全部海外仓" else scope.loc[scope["实际送货仓"].eq(warehouse)]
-    names = sorted(scope["供应商键"].unique())
-    a,b = st.columns(2)
-    supplier = a.selectbox("港后拖车商",["全部供应商"]+names,key="delivery_query_supplier_"+region+"_"+warehouse)
-    query = b.text_input("排柜单号 / 箱号",key="delivery_query_search").strip()
+    with st.expander("筛选条件", expanded=False):
+        a,b = st.columns(2)
+        start = a.date_input("开始送仓日期",previous.replace(day=1),key="delivery_query_start")
+        end = b.date_input("结束送仓日期",previous,key="delivery_query_end")
+        if not start or not end or start>end:
+            st.warning("请选择有效日期范围。")
+            return
+        z = containers.copy()
+        z["港后拖车行"] = z["港后拖车行"].map(lambda v:"其他" if str(v).strip()=="深圳云翔国际货运代理有限公司" else v)
+        z["区域"] = z.apply(warehouse_allocation_region,axis=1)
+        _,detail,_ = allocation_comparison(z,start.strftime("%Y-%m"),{},"实际送仓时间",False,WAREHOUSE_REGIONS,end_month=end.strftime("%Y-%m"))
+        dates = pd.to_datetime(detail["实际送仓时间"],errors="coerce",format="mixed").dt.normalize()
+        detail = detail.loc[dates.between(pd.Timestamp(start),pd.Timestamp(end))].copy()
+        detail["实际送货仓"] = detail["实际送货仓"].fillna("未记录").astype(str).str.strip().replace("","未记录")
+        a,b = st.columns(2)
+        region = a.selectbox("运营区域",["全部区域"]+list(WAREHOUSE_REGIONS.values())+["待确认"],key="delivery_query_region")
+        scope = detail if region=="全部区域" else detail.loc[detail["区域"].eq(region)]
+        warehouses = sorted(scope["实际送货仓"].unique())
+        warehouse = b.selectbox("实际送货仓",["全部海外仓"]+warehouses,key="delivery_query_warehouse_"+region)
+        scope = scope if warehouse=="全部海外仓" else scope.loc[scope["实际送货仓"].eq(warehouse)]
+        names = sorted(scope["供应商键"].unique())
+        a,b = st.columns(2)
+        supplier = a.selectbox("港后拖车商",["全部供应商"]+names,key="delivery_query_supplier_"+region+"_"+warehouse)
+        query = b.text_input("排柜单号 / 箱号",key="delivery_query_search").strip()
     pieces = []
     for (reg,wh),part in scope.groupby(["区域","实际送货仓"]):
         if reg not in WAREHOUSE_REGIONS.values():
@@ -1117,7 +1120,7 @@ def show_warehouse_capacity(db, user, containers):
     import pandas as pd
     import streamlit as st
     from auth import is_admin
-    st.title("美国港后供应商产能与计划管理")
+    st.title("美国港后供应商计划与执行管理")
     with closing(connect(db)) as conn, conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS gtms_warehouse_annual_plan (
             valid_from TEXT NOT NULL, valid_to TEXT NOT NULL, payload TEXT NOT NULL,
