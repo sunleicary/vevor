@@ -162,7 +162,6 @@ with st.sidebar:
 
     visible_domains = [domain for domain in navigation if any(item in allowed_modules for item in navigation[domain])]
     # Tree navigation: expand/collapse first-level groups and click child pages.
-    icons = {domain: f"{i:02d}" for i, domain in enumerate(navigation, 1)}
     short_labels = {
         "港后LFD智能预警管理": "智能LFD预警与自动催办",
         "港口与铁路到站动态监控中心-美国": "到港 / 到站监控 · 美国",
@@ -185,7 +184,7 @@ with st.sidebar:
     module = st.session_state["gtms_active_module"]
     for domain in visible_domains:
         with st.expander(
-            f'{icons[domain]} {domain}',
+            domain,
             expanded=module in navigation[domain],
         ):
             for item in navigation[domain]:
