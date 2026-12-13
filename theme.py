@@ -188,6 +188,23 @@ div[class*="st-key-overview_metric_"] button p strong {font-size:28px!important;
 [data-testid="stMain"] [class*="st-key-overview_todo_group_"][class$="_2"] button strong {color:#a16207}
 [data-testid="stMain"] [class*="st-key-overview_todo_row_"] button:hover:not(:disabled) {background:#f1f5f9;color:#173b60}
 [data-testid="stMain"] [class*="st-key-overview_todo_row_"] button:disabled {opacity:.65;color:#64748b}
+
+/* 7.0 workbench semantic risk palette: explicit key tokens, independent of class order. */
+[data-testid="stMain"] [class*="st-key-overview_metric_"] button {min-height:108px!important;padding:10px!important;border:1px solid #dbe4ee!important;border-top:3px solid #54799c!important;border-radius:10px!important;background:#f8fafc!important}
+[data-testid="stMain"] [class*="st-key-overview_metric_"] button strong {font-size:26px!important}
+[data-testid="stMain"] [class*="st-key-overview_metric_"][class*="_critical"] button:not(:disabled),[data-testid="stMain"] [class*="st-key-overview_todo_row_"][class*="_critical"] button:not(:disabled) {background:#fff1f2!important;border-color:#e8a1a8!important;color:#991b1b!important}
+[data-testid="stMain"] [class*="st-key-overview_metric_"][class*="_warning"] button:not(:disabled),[data-testid="stMain"] [class*="st-key-overview_todo_row_"][class*="_warning"] button:not(:disabled) {background:#fffbeb!important;border-color:#e9c46a!important;color:#92400e!important}
+[data-testid="stMain"] [class*="st-key-overview_metric_"][class*="_success"] button:not(:disabled) {background:#f0fdf4!important;border-color:#9ad4ad!important;color:#166534!important}
+[data-testid="stMain"] [class*="st-key-overview_todo_row_"][class*="_execution"] button:not(:disabled) {background:#eff6ff!important;border-color:#b6d3f5!important;color:#1e40af!important}
+[data-testid="stMain"] [class*="st-key-overview_metric_"] button:not(:disabled) p,[data-testid="stMain"] [class*="st-key-overview_metric_"] button:not(:disabled) strong,[data-testid="stMain"] [class*="st-key-overview_todo_row_"] button:not(:disabled) strong {color:inherit!important}
+[data-testid="stMain"] [class*="st-key-overview_todo_row_"] button {border:1px solid #e2e8f0!important;border-radius:7px!important;min-height:42px!important;margin:2px 0!important}
+[data-testid="stMain"] [class*="st-key-overview_metric_"] button:disabled,[data-testid="stMain"] [class*="st-key-overview_todo_row_"] button:disabled {background:#f1f5f9!important;border-color:#e2e8f0!important;color:#64748b!important;opacity:1!important}
+[data-testid="stMain"] [class*="st-key-overview_metric_"] button:disabled strong,[data-testid="stMain"] [class*="st-key-overview_todo_row_"] button:disabled strong {color:#64748b!important}
+[data-testid="stMain"] [class*="st-key-overview_todo_group_"][class*="_urgent"] h5 {background:#fff1f2!important;color:#991b1b!important}
+[data-testid="stMain"] [class*="st-key-overview_todo_group_"][class*="_review"] h5 {background:#fffbeb!important;color:#92400e!important}
+[data-testid="stMain"] [class*="st-key-overview_todo_group_"] {min-height:270px!important}
+[data-testid="stMain"] [class*="st-key-overview_metric_"] button:not(:disabled):hover,[data-testid="stMain"] [class*="st-key-overview_todo_row_"] button:not(:disabled):hover {filter:brightness(.96);box-shadow:0 2px 5px #00000012!important}
+[data-testid="stMain"] [class*="st-key-overview_metric_"] button:focus-visible,[data-testid="stMain"] [class*="st-key-overview_todo_row_"] button:focus-visible {outline:2px solid #2563eb!important;outline-offset:2px}
 </style>'''
 
 def _numbered_display(renderer):
