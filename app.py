@@ -17,7 +17,7 @@ from global_overview import show_global_overview, is_us_country
 from theme import apply_theme
 import auth
 # Streamlit may retain imported modules across source updates.
-if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-13" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
+if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-14" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
     reload(auth)
 from auth import login_gate, manage_users, change_own_password, manage_roles, permitted_modules, is_admin
 from database_backup import show_database_backup
@@ -250,6 +250,52 @@ if module not in allowed_modules:
     st.error("当前账号无权访问此模块。")
     st.stop()
 
+
+def show_help_center(user, allowed_modules):
+    st.title("帮助中心（系统使用指南）")
+    st.caption("7.0 · 从分析型系统向应用系统升级 · 操作指南")
+    st.info("首次使用：登录 → 展开左侧菜单 → 选择有权限的模块 → 设置筛选条件 → 查看明细或导出（如页面支持）。")
+    guides = [
+        ("快速入门", None, "左侧菜单按业务分类。不同角色看到的菜单不同。切换页面后请核对国家、区域、供应商及日期筛选条件。不要共享账号或密码。"),
+        ("港后运营工作台-美国", "港后运营工作台-美国", "选择美国区域及供应商，查看运营总览和我的待办。点击指标或待办查看货柜明细，优先处理超期及今日到期风险，再处理送仓、还空及信息核实。"),
+        ("港后运营工作台-非美国", "港后运营工作台-非美国", "按目的仓国家选择业务范围，查看运营总览及待办，点击指标核实货柜明细。"),
+        ("全球国际物流运营总览", "全球国际物流运营总览", "从全球业务总览了解各国家及区域的货柜情况；核对统计范围后再比较数据。"),
+        ("港口与铁路到站动态监控中心", "arrival", "选择对应国家的到站监控菜单，设置ETA区间，查看到港/站趋势及船舶航次，提前评估运营压力。"),
+        ("智能LFD预警-美国", "港后LFD智能预警管理", "查看超期、今日到期、未来1–3天及缺少LFD四类风险；按区域、拖车商及风险等级筛选，核实ETA、ATA、卸柜、提箱和LFD，导出CSV或复制催办文案发送。"),
+        ("智能LFD预警-非美国", "港后LFD智能预警管理-非美国", "操作与美国相同，按目的仓国家汇总。当前统一按美东日期判断风险；需核实当地码头最新LFD。"),
+        ("港后拖车商DO分配", "港后拖车商DO分配", "进入DO分配页面，核对排柜单号、区域及供应商，按页面提供的操作完成分配；提交前检查对象是否正确。"),
+        ("货柜详细信息查询", "货柜详细信息查询", "通过页面查询条件定位货柜，核对排柜单号及箱号，查看运输节点及时间记录。排柜单号为业务唯一标识。"),
+        ("美国港后供应商计划与执行管理", "美国港后供应商计划与执行管理", "维护或导入年度区域分配计划及产能，选择月份区间比较计划占比、实际占比和差额；各区域计划占比合计应为100%。"),
+        ("港后供应商绩效管理", "港后供应商绩效管理", "选择统计周期及供应商，查看提柜及时率、送仓准时率、送仓时效、提空及时率和还柜及时率；核对有效样本与无责剔除口径。"),
+        ("端到端国际物流时效分析", "端到端国际物流时效分析", "查看区域、月度及季度时效，区分全程含/不含还空、港后送仓及还空时效，避免混用口径。"),
+        ("商务与费用结算", "fees", "合同管理按页面维护线路及报价；异常费用审核为辅助判断，必须人工核对合同、事件及凭证，不会自动审批。账期结算仍为规划功能。"),
+        ("港后供应商门户", "supplier", "供应商门户提供DO确认、可提状态、预约、运输、POD、还空及异常等菜单框架。当前门户业务接口及供应商数据隔离尚未启用，不应将占位页面视为可提交业务。"),
+        ("海外仓门户", "warehouse", "海外仓门户提供接收产能、预约、电子签收、夜间甩柜及异常交付等菜单框架。当前门户业务功能及仓库数据隔离尚未启用。"),
+        ("基础主数据管理", "master", "按授权维护国家与区域、港口码头、船司、清关行、海外仓及拖车行。先核对已有记录及别名，避免重复创建。"),
+        ("系统管理", "admin", "管理员负责业务数据与KPI导入、用户及角色授权、数据库状态和备份。导入前核对模板、主键和数据范围。Neon数据库请使用其备份或导出功能，应用内SQLite快照不适用。"),
+        ("常见问题与数据口径", None, "菜单缺失：联系管理员核对角色权限。数据为空：核对筛选范围和最新导入批次。LFD超期不等于已产生费用；已提柜或后续完成记录不纳入当前LFD风险清单。空白时间表示缺失记录，不代表事件未发生。催办文案需人工发送。遇到异常请提供菜单名称、筛选条件、排柜单号及脱敏截图给系统管理员。"),
+    ]
+    def visible(key):
+        if key is None: return True
+        if key == "arrival": return any(m.startswith("港口与铁路到站动态监控中心") for m in allowed_modules)
+        if key == "supplier": return any(m.startswith("supplier:") for m in allowed_modules)
+        if key == "warehouse": return any(m.startswith("warehouse:") for m in allowed_modules)
+        if key == "fees": return bool(set(allowed_modules) & {"拖车行合同管理","拖车行异常费用管理","账期与费用结算管理"})
+        if key == "master": return bool(set(allowed_modules) & {"全球国家与业务区域管理","全球港口与码头管理","船司管理","清关行管理","海外仓主数据管理","拖车行主数据管理"})
+        if key == "admin": return user.get("role") in ("系统管理员","管理员")
+        return key in allowed_modules
+    query = st.text_input("搜索使用指南", placeholder="例如：LFD、DO、导入、送仓").strip().casefold()
+    entries = [(title,body) for title,key,body in guides if visible(key) and (not query or query in (title+body).casefold())]
+    st.caption("当前角色："+str(user.get("role",""))+" · "+str(len(entries))+" 项指南")
+    for title,body in entries:
+        with st.expander(title, expanded=bool(query) or title=="快速入门"):
+            st.write(body)
+    if not entries: st.info("没有匹配的指南，请尝试其他关键词。")
+    st.download_button("下载当前可见使用指南", "\n\n".join(title+"\n"+body for title,body in entries).encode("utf-8-sig"), file_name="GTMS使用指南.txt", mime="text/plain")
+
+if module == "帮助中心":
+    show_help_center(user, allowed_modules)
+    st.stop()
 
 if module in supplier_modules:
     show_supplier_page(supplier_modules[module])
