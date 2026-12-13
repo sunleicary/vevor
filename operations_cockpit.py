@@ -73,7 +73,7 @@ def calculate(df,today):
 RISKS=["LFD已超期","LFD今日到期","LFD未来3天","缺少LFD","可提未约仓","卸柜待反馈","送仓超期","还空超期","今日应送未送","今日应还未还"]
 METRICS=["未完结","未来7天到港","待提","待送","待还","今日计划送仓","今日计划还空","今日实际提柜","今日实际送仓","今日实际还空"]
 
-def details(d,key):
+def details(d,key,height=400):
     cols=[c for c in ["排柜单号","箱号","运营区域","供应商","仓库","阶段","预测ETA","LFD","可提柜时间","进口实际提箱时间","预约日期","实际送仓时间","还空计划日期","实际还柜日期"] if c in d]
     st.dataframe(d[cols],hide_index=True,use_container_width=True,height=400)
     st.download_button("导出明细 CSV",d[cols].to_csv(index=False).encode("utf-8-sig"),"operations.csv",key=key)
