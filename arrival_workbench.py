@@ -302,8 +302,8 @@ def build_carrier_share(rows):
 def default_arrival_eta_range(today):
     today = pd.Timestamp(today)
     return (
-        (today - pd.Timedelta(weeks=2)).date(),
-        (today + pd.DateOffset(months=2)).date(),
+        today.replace(day=1).date(),
+        (today + pd.offsets.MonthEnd(0)).date(),
     )
 
 
@@ -311,8 +311,8 @@ def show_arrival_workbench(frame, eta_range=None, eta_enabled=True, country="US"
     nodes = COUNTRY_NODES[country]
     country_label = COUNTRY_LABELS[country]
     today=pd.Timestamp(date.today())
-    all_rows=build_arrivals(frame,today,country)
-    st.markdown("""<style>
+    header, date_col = st.columns([3, 2], vertical_alignment="center")
+    header.markdown("""<style>
 [data-testid="stMain"]:has(.arrival-page-title) {font-size:14px}
 [data-testid="stMain"]:has(.arrival-page-title) :is(h1,h2,h3,h4,h5,h6,p,label,button,[role="tab"],[data-baseweb="select"],[data-baseweb="select"] span,[data-testid="stMetricValue"],[data-testid="stMetricValue"] div,[data-testid="stMetricLabel"] p,[data-testid="stCaptionContainer"] p) {font-size:14px!important;line-height:1.5!important}
 [data-testid="stMain"]:has(.arrival-page-title) .arrival-page-title {font-size:20px!important;font-weight:700;line-height:1.45;color:inherit;margin:0 0 4px}
@@ -323,6 +323,10 @@ def show_arrival_workbench(frame, eta_range=None, eta_enabled=True, country="US"
 [data-testid="stMain"]:has(.arrival-page-title) [data-testid="stTabs"] button {padding:6px 12px!important}
 [data-testid="stMain"]:has(.arrival-page-title) [data-testid="stCaptionContainer"] p {opacity:.85}
 </style><div class="arrival-page-title">港口与铁路到站动态监控中心</div>""".replace("监控中心</div>", "监控中心-"+country_label+"</div>"),unsafe_allow_html=True)
+    if eta_enabled:
+        with date_col:
+            eta_range = st.date_input("ETA日期区间", value=default_arrival_eta_range(today), min_value=date(2000, 1, 1), max_value=date(2100, 12, 31), format="YYYY/MM/DD", key="arrival_eta_month_v3_"+country.lower()+"_"+today.strftime("%Y_%m"))
+    all_rows=build_arrivals(frame,today,country)
     if eta_enabled:
         if eta_range is None:
             eta_range = default_arrival_eta_range(today)
