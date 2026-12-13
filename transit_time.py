@@ -116,7 +116,7 @@ def show_postport_diagnosis(period):
     else:
         st.error("主要拖累区域："+ "、".join(dragging.index))
     def impact_style(frame):
-        return frame.style.format({"平均天数":"{:.2f}","大盘净影响天数":"{:+.2f}","柜量占比":"{:.1%}"},na_rep="—").applymap(lambda v: "color: #b91c1c; font-weight: 600" if v>0 else "color: #15803d" if v<0 else "",subset=["大盘净影响天数"])
+        return frame.style.format({"平均天数":"{:.2f}","大盘净影响天数":"{:+.2f}","柜量占比":"{:.1%}"},na_rep="—").map(lambda v: "color: #b91c1c; font-weight: 600" if v>0 else "color: #15803d" if v<0 else "",subset=["大盘净影响天数"])
     st.markdown("**区域贡献排名**")
     st.dataframe(impact_style(attribution),use_container_width=True,height=250)
     if "港后拖车行" in x:
