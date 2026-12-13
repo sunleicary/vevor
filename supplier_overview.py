@@ -28,14 +28,15 @@ def show_supplier_overview(df, grid, non_us=False):
         st.warning("当前数据库缺少有效 ETA 日期，无法生成按 ETA 统计的供应商总览。")
         return
     default_year = 2026 if 2026 in years else years[0]
-    a,b,c = st.columns([1,2,2])
-    with a:
-        year = st.selectbox("统计年份（ETA）", years, index=years.index(default_year), key="supplier_year")
-    with b:
-        date_range = st.date_input("统计日期区间", (date.today()-timedelta(days=14),date.today()+timedelta(days=14)),
-                                   key=f"supplier_dates_{year}")
-    with c:
-        selected_regions = st.multiselect("统计区域", regions, default=regions, key="supplier_regions")
+    with st.expander("筛选条件", expanded=False):
+        a,b,c = st.columns([1,2,2])
+        with a:
+            year = st.selectbox("统计年份（ETA）", years, index=years.index(default_year), key="supplier_year")
+        with b:
+            date_range = st.date_input("统计日期区间", (date.today()-timedelta(days=14),date.today()+timedelta(days=14)),
+                                       key=f"supplier_dates_{year}")
+        with c:
+            selected_regions = st.multiselect("统计区域", regions, default=regions, key="supplier_regions")
     if len(date_range)!=2:
         st.info("请选择开始和结束日期。")
         return
