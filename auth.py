@@ -37,10 +37,10 @@ SUPPLIER_PAGES = {
     "异常反馈管理": "业务异常、原因及证明材料",
     "业务履约绩效": "本公司预约履约及港后业务绩效",
 }
-SUPPLIER_GROUP = "港后供应商运营工作台"
+SUPPLIER_GROUP = "港后供应商门户"
 SUPPLIER_MODULES = {"supplier:" + name: name for name in SUPPLIER_PAGES}
 
-WAREHOUSE_GROUP = "海外仓运营工作台"
+WAREHOUSE_GROUP = "海外仓门户"
 WAREHOUSE_PAGES = {
     "海外仓接收产能管理": "仓库常规及每日接收产能",
     "周送仓计划管理": "未来七天滚动送仓计划",
