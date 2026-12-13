@@ -14,15 +14,22 @@ def dt(df,col):
 def export(df,key,name):
     st.download_button("导出全部结果CSV",df.to_csv(index=False).encode("utf-8-sig"),file_name=name,mime="text/csv",key=key)
 
-LFD_SCHEMA_VERSION = 2
+LFD_SCHEMA_VERSION = 3
 
-def show_intelligent_lfd(df):
-    st.title("智能LFD预警与自动催办-美国")
+def show_intelligent_lfd(df, non_us=False):
+    dimension = "目的仓国家" if non_us else "区域"
+    dimension_label = "国家" if non_us else "区域"
+    st.title("智能LFD预警与自动催办-" + ("非美国" if non_us else "美国"))
     from datetime import datetime
     from zoneinfo import ZoneInfo
     today = datetime.now(ZoneInfo("America/New_York")).date()
-    st.caption(f"全美风险扫描 · {today}（美东日期）· 基于已导入台账，非实时码头状态；不受ETA筛选限制。")
+    st.caption(f"{'非美国' if non_us else '全美'}风险扫描 · {today}（美东日期）· 基于已导入台账，非实时码头状态；不受ETA筛选限制。")
     x = df.copy()
+    if non_us:
+        from arrival_europe_config import EU_ALIAS_TO_COUNTRY
+        aliases = {**EU_ALIAS_TO_COUNTRY, **{k: "加拿大" for k in ("ca","can","canada","加拿大")}, **{k: "澳大利亚" for k in ("au","aus","australia","澳洲","澳大利亚")}, **{k: "墨西哥" for k in ("mx","mex","mexico","méxico","墨西哥")}}
+        names = x["目的仓国家"].fillna("").astype(str).str.strip()
+        x[dimension] = names.str.casefold().map(aliases).fillna(names.str.casefold()).replace("", "国家未填写")
     def parsed(col):
         return pd.to_datetime(x.get(col,pd.Series("",index=x.index)),errors="coerce",format="mixed").dt.normalize()
     if "LFD" not in x or "进口实际提箱时间" not in x:
@@ -45,31 +52,32 @@ def show_intelligent_lfd(df):
     urgent = risk[risk["预警"].isin(labels[:3])]
     overdue = risk[risk["预警"].eq(labels[0])]
     regions = ["新泽西 NJ","萨凡纳 SAV","洛杉矶 LA/LB","休斯顿 HOU","芝加哥 CHI","亚特兰大 ATL"]
-    regions += sorted(set(x["区域"].dropna())-set(regions))
-    summary = pd.crosstab(risk["区域"],risk["预警"]).reindex(index=regions,columns=labels,fill_value=0)
+    regions = [] if non_us else regions
+    regions += sorted(set(x[dimension].dropna())-set(regions))
+    summary = pd.crosstab(risk[dimension],risk["预警"]).reindex(index=regions,columns=labels,fill_value=0)
     summary["待处理风险"] = summary[labels[:3]].sum(axis=1)
     summary = summary.sort_values(["已超期/待核实","今日到期","未来1–3天"],ascending=False,kind="stable")
     if not urgent.empty:
-        st.error("风险区域："+ "；".join(f"{r}（超期 {int(v[labels[0]])}、今日 {int(v[labels[1]])}、未来1–3天 {int(v[labels[2]])} 柜）" for r,v in summary.iterrows() if v["待处理风险"]>0))
+        st.error("风险"+dimension_label+"："+ "；".join(f"{r}（超期 {int(v[labels[0]])}、今日 {int(v[labels[1]])}、未来1–3天 {int(v[labels[2]])} 柜）" for r,v in summary.iterrows() if v["待处理风险"]>0))
     else:
         st.info("当前台账未发现有明确LFD的超期或未来3天风险；不代表码头实时无风险。")
     if summary[labels[3]].sum():
         st.warning(f"另有 {int(summary[labels[3]].sum()):,} 柜缺少LFD，无法判断超期风险。")
     for col,label in zip(st.columns(4),labels):
         col.metric(label,f"{int(risk['预警'].eq(label).sum()):,}")
-    st.subheader("区域风险诊断")
+    st.subheader(dimension_label+"风险诊断")
     st.dataframe(summary.reset_index(),hide_index=True,use_container_width=True)
     st.subheader("优先催办供应商")
     if not urgent.empty:
-        suppliers = pd.crosstab([urgent["区域"],urgent["港后拖车行"]],urgent["预警"]).reindex(columns=labels[:3],fill_value=0)
+        suppliers = pd.crosstab([urgent[dimension],urgent["港后拖车行"]],urgent["预警"]).reindex(columns=labels[:3],fill_value=0)
         suppliers["合计"] = suppliers.sum(axis=1)
         st.dataframe(suppliers.sort_values(labels[:3],ascending=False).reset_index(),hide_index=True,use_container_width=True)
     else:
         st.caption("暂无明确到期风险供应商。")
     st.subheader("风险货柜与批量催办")
     a,b,c = st.columns([1,1,1])
-    region = a.selectbox("区域",["全部"]+regions,key="int_lfd_region_v2")
-    detail = risk if region=="全部" else risk[risk["区域"].eq(region)]
+    region = a.selectbox(dimension_label,["全部"]+regions,key="int_lfd_region_v2")
+    detail = risk if region=="全部" else risk[risk[dimension].eq(region)]
     supplier = b.selectbox("港后拖车商",["全部"]+sorted(detail["港后拖车行"].unique()),key="int_lfd_supplier_v2")
     if supplier!="全部": detail=detail[detail["港后拖车行"].eq(supplier)]
     status = c.selectbox("风险等级",["全部"]+labels,key="int_lfd_status_v2")
@@ -78,7 +86,7 @@ def show_intelligent_lfd(df):
     time_fields = {"ETA": "ETA日期", "ATA": "ATA日期", "实际卸柜时间": "目的港/站卸柜日期", "进口实际提箱时间": "进口实际提箱时间"}
     for label, source in time_fields.items():
         detail[label] = detail[source] if source in detail else ""
-    columns=[c for c in ["排柜单号","箱号","区域","港后拖车行","ETA","ATA","实际卸柜时间","进口实际提箱时间","LFD","距LFD天数","预警"] if c in detail]
+    columns=[c for c in ["排柜单号","箱号",dimension,"港后拖车行","ETA","ATA","实际卸柜时间","进口实际提箱时间","LFD","距LFD天数","预警"] if c in detail]
     st.caption("已记录实际提箱或后续完成节点的货柜不纳入当前风险清单，因此实际提箱时间通常为空。")
     st.dataframe(detail[columns],hide_index=True,use_container_width=True)
     export(detail[columns],"int_lfd_csv","智能LFD预警.csv")
