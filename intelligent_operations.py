@@ -19,7 +19,7 @@ LFD_SCHEMA_VERSION = 3
 def show_intelligent_lfd(df, non_us=False):
     dimension = "目的仓国家" if non_us else "区域"
     dimension_label = "国家" if non_us else "区域"
-    st.title("智能LFD预警与自动催办-" + ("非美国" if non_us else "美国"))
+    st.title("智能LFD预警-" + ("非美国" if non_us else "美国"))
     from datetime import datetime
     from zoneinfo import ZoneInfo
     today = datetime.now(ZoneInfo("America/New_York")).date()
