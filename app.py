@@ -701,7 +701,7 @@ elif page == "运营总览":
     for i, name in enumerate(names):
         if i != overview_region_index:
             continue
-        with st.container(key="us_compact_workbench" if not non_us_workbench else "non_us_workbench"):
+        with st.container(key="compact_workbench"):
             if name is None:
                 z = q
             elif non_us_workbench:
@@ -742,8 +742,7 @@ elif page == "运营总览":
                         if st.button(f"{label}\n\n**{count:,}**", key=f"overview_metric_{i}_{metric_idx}_{tone}",
                                      help=f"点击查看「{label}」的 {count:,} 条货柜记录",
                                      disabled=count == 0, use_container_width=True):
-                            if not non_us_workbench:
-                                st.session_state[f"overview_todo_selected_{module}_{i}"] = None
+                            st.session_state[f"overview_todo_selected_{module}_{i}"] = None
                             st.session_state[selected_metric_key] = (
                                 None if st.session_state.get(selected_metric_key) == metric_idx else metric_idx
                             )
@@ -772,13 +771,11 @@ elif page == "运营总览":
                             count = int(todo[field].sum())
                             tone = "critical" if group_idx == 0 else ("warning" if group_idx == 2 or field == "可提未约仓" else "execution")
                             if st.button(f"{field}  ·  **{count:,}**  ›", key=f"overview_todo_row_{i}_{group_idx}_{field_idx}_{tone}", use_container_width=True, disabled=count == 0):
-                                if not non_us_workbench:
-                                    st.session_state[selected_metric_key] = None
+                                st.session_state[selected_metric_key] = None
                                 st.session_state[todo_key] = None if st.session_state.get(todo_key) == field else field
                                 st.rerun()
             if st.button("查看全部待办", key=f"overview_todo_all_{i}", disabled=todo_total == 0):
-                if not non_us_workbench:
-                    st.session_state[selected_metric_key] = None
+                st.session_state[selected_metric_key] = None
                 st.session_state[todo_key] = None if st.session_state.get(todo_key) == "全部待办" else "全部待办"
                 st.rerun()
             todo_choice = st.session_state.get(todo_key)
@@ -798,7 +795,7 @@ elif page == "运营总览":
                             .reset_index().rename(columns={"供应商": "港后供应商"})
                             .sort_values(["超期柜量", "最大超期天数", "港后供应商"], ascending=[False, False, True]))
                         st.markdown("##### 按港后供应商汇总")
-                        st.dataframe(supplier_summary, hide_index=True, use_container_width=True, height= min(300, 38 + 35 * len(supplier_summary)) if non_us_workbench else min(180, 38 + 35 * len(supplier_summary)))
+                        st.dataframe(supplier_summary, hide_index=True, use_container_width=True, height= min(180, 38 + 35 * len(supplier_summary)))
                         supplier_options = supplier_summary["港后供应商"].tolist()
                         supplier_choice = st.selectbox("查看港后供应商超期货柜", ["全部供应商"] + supplier_options, key=f"overview_todo_lfd_supplier_{i}")
                         if supplier_choice != "全部供应商":
@@ -811,7 +808,7 @@ elif page == "运营总览":
                             .rename(columns={"供应商": "港后供应商"})
                             .sort_values(["今日到期柜量", "港后供应商"], ascending=[False, True]))
                         st.markdown("##### 按港后供应商汇总")
-                        st.dataframe(supplier_summary, hide_index=True, use_container_width=True, height= min(300, 38 + 35 * len(supplier_summary)) if non_us_workbench else min(180, 38 + 35 * len(supplier_summary)))
+                        st.dataframe(supplier_summary, hide_index=True, use_container_width=True, height= min(180, 38 + 35 * len(supplier_summary)))
                         supplier_options = supplier_summary["港后供应商"].tolist()
                         supplier_choice = st.selectbox("查看港后供应商今日到期货柜", ["全部供应商"] + supplier_options, key=f"overview_todo_lfd_today_supplier_{i}")
                         if supplier_choice != "全部供应商":
@@ -825,7 +822,7 @@ elif page == "运营总览":
                             .rename(columns={"供应商": "港后供应商"})
                             .sort_values([count_label, "港后供应商"], ascending=[False, True]))
                         st.markdown("##### 按港后供应商汇总")
-                        st.dataframe(supplier_summary, hide_index=True, use_container_width=True, height= min(300, 38 + 35 * len(supplier_summary)) if non_us_workbench else min(180, 38 + 35 * len(supplier_summary)))
+                        st.dataframe(supplier_summary, hide_index=True, use_container_width=True, height= min(180, 38 + 35 * len(supplier_summary)))
                         supplier_choice = st.selectbox("查看港后供应商货柜明细", ["全部供应商"] + supplier_summary["港后供应商"].tolist(), key=f"overview_todo_lfd_other_{i}_{todo_choice}")
                         if supplier_choice != "全部供应商":
                             todo_rows = todo_rows.loc[todo_rows["供应商"].eq(supplier_choice)]
@@ -839,7 +836,7 @@ elif page == "运营总览":
                             .rename(columns={"供应商": "港后供应商"})
                             .sort_values([count_label, "港后供应商"], ascending=[False, True]))
                         st.markdown("##### 按港后供应商汇总")
-                        st.dataframe(supplier_summary, hide_index=True, use_container_width=True, height= min(300, 38 + 35 * len(supplier_summary)) if non_us_workbench else min(180, 38 + 35 * len(supplier_summary)))
+                        st.dataframe(supplier_summary, hide_index=True, use_container_width=True, height= min(180, 38 + 35 * len(supplier_summary)))
                         supplier_choice = st.selectbox("查看港后供应商货柜明细", ["全部供应商"] + supplier_summary["港后供应商"].tolist(), key=f"overview_todo_execution_supplier_{i}_{todo_choice}")
                         if supplier_choice != "全部供应商":
                             todo_rows = todo_rows.loc[todo_rows["供应商"].eq(supplier_choice)]
@@ -853,13 +850,13 @@ elif page == "运营总览":
                             .reset_index().rename(columns={"仓库": "海外仓"})
                             .sort_values(["超期柜量", "最大超期天数", "海外仓"], ascending=[False, False, True]))
                         st.markdown("##### 按海外仓汇总")
-                        st.dataframe(warehouse_summary, hide_index=True, use_container_width=True, height=min(300, 38 + 35 * len(warehouse_summary)) if non_us_workbench else min(180, 38 + 35 * len(warehouse_summary)))
+                        st.dataframe(warehouse_summary, hide_index=True, use_container_width=True, height=min(180, 38 + 35 * len(warehouse_summary)))
                         warehouse_choice = st.selectbox("查看海外仓超期货柜", ["全部海外仓"] + warehouse_summary["海外仓"].tolist(), key=f"overview_todo_wh_{i}_{due_col}")
                         if warehouse_choice != "全部海外仓":
                             todo_rows = todo_rows.loc[todo_rows["仓库"].eq(warehouse_choice)]
                         todo_rows = todo_rows.sort_values(["仓库", "超期天数"], ascending=[True, False])
                         st.caption(f"当前明细 {len(todo_rows):,} 柜；按台账计划日期判断超期，缺少实际节点记录需核实。")
-                    operations_cockpit.details(todo_rows, f"overview_todo_export_{i}", height=400 if non_us_workbench else 280)
+                    operations_cockpit.details(todo_rows, f"overview_todo_export_{i}", height=280)
                 with st.container(border=True, key=f"overview_inline_detail_{i}_render_todo_detail"):
                     render_todo_detail()
             st.caption("各类待办可能重叠；缺少节点记录需核实。")
@@ -874,7 +871,7 @@ elif page == "运营总览":
                         st.session_state[selected_metric_key] = None
                         st.rerun()
                     st.caption("明细受当前区域、拖车商及 ETA 范围筛选影响；缺少提柜记录不代表确认未提柜。")
-                    grid(detail_rows, key=f"metric_detail_{i}_{selected_metric}", height=450 if non_us_workbench else 280)
+                    grid(detail_rows, key=f"metric_detail_{i}_{selected_metric}", height=280)
                 with st.container(border=True, key=f"overview_inline_detail_{i}_render_metric_detail"):
                     render_metric_detail()
 
