@@ -64,14 +64,15 @@ def show_monthly_kpi():
         detail = pd.concat(tables, ignore_index=True)
         regions = sorted(detail["目的仓物流区域"].unique().tolist())
         suppliers = sorted(detail["港后拖车行"].unique().tolist())
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            selected_region = st.selectbox("目的仓物流区域", ["全部区域"] + regions, key="monthly_kpi_region")
-        with c2:
-            selected_supplier = st.selectbox("港后拖车商", ["全部供应商"] + suppliers, key="monthly_kpi_supplier")
-        with c3:
-            months = sorted(detail["月份"].astype(str).unique().tolist())
-            selected_month = st.selectbox("考核月份", ["全部月份"] + months, key="monthly_kpi_month")
+        with st.expander("筛选条件", expanded=False):
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                selected_region = st.selectbox("目的仓物流区域", ["全部区域"] + regions, key="monthly_kpi_region")
+            with c2:
+                selected_supplier = st.selectbox("港后拖车商", ["全部供应商"] + suppliers, key="monthly_kpi_supplier")
+            with c3:
+                months = sorted(detail["月份"].astype(str).unique().tolist())
+                selected_month = st.selectbox("考核月份", ["全部月份"] + months, key="monthly_kpi_month")
         if selected_region != "全部区域":
             detail = detail[detail["目的仓物流区域"].eq(selected_region)]
         if selected_supplier != "全部供应商":
