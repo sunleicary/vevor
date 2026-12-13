@@ -29,7 +29,8 @@ def summarize(df, year, cutoff, start_date=None, end_date=None):
     return d, summary.sort_values("计划总柜量",ascending=False)
 
 def show_global_logistics(df):
-    st.title("全球物流指挥中心 V2.0")
+    title_col, filter_col = st.columns([5, 1], vertical_alignment="center")
+    title_col.title("全球物流指挥中心 V2.0")
     st.html("""<style>
     .st-key-global_command_kpis [data-testid="stMetricValue"] {font-size:1.45rem!important;line-height:1.15!important}
     .st-key-global_command_kpis [data-testid="stMetricLabel"] p {font-size:12px!important}
@@ -40,7 +41,7 @@ def show_global_logistics(df):
     .st-key-global_command_filters input {font-size:13px!important;font-variant-numeric:tabular-nums;padding-top:5px!important;padding-bottom:5px!important}
     .st-key-global_command_filters [data-testid="stNumberInput"] button {min-height:34px!important}
     </style>""")
-    with st.expander("筛选条件", expanded=False):
+    with filter_col.popover("筛选条件", use_container_width=True):
         a, b = st.columns([1, 2.15], vertical_alignment="bottom")
         year = a.number_input("发运年度", min_value=2000, max_value=2100, value=2026, step=1, help="按计划发运年度（ETDDATE）筛选")
         period = b.date_input("计划发运日期范围", value=(date(year,1,1),date(year,12,31)), min_value=date(year,1,1),max_value=date(year,12,31),key=f"global_period_{year}",format="YYYY/MM/DD",help="按 ETDDATE 统计，包含起止日期")
@@ -184,7 +185,6 @@ def show_global_map(summary):
             pdk.Layer("TextLayer",points,get_position="position",get_text="label",get_size=12,size_units="pixels",get_color=[20,35,55,255],get_text_anchor="anchor",get_alignment_baseline=String("center"),get_pixel_offset="offset",background=True,get_background_color=[255,255,255,245],background_padding=[4,3],font_settings={"sdf":False},character_set=String("auto"),font_family=String("Arial, Microsoft YaHei, PingFang SC, sans-serif"),pickable=True)
         ]
         st.pydeck_chart(pdk.Deck(layers=layers,initial_view_state=pdk.ViewState(latitude=25,longitude=10,zoom=1.15),map_style="https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",tooltip={"text":"{detail}"}),height=410)
-    st.caption("按国家独立显示全球占比；悬停查看完整柜量。欧洲标签密集时可放大地图。连线仅为示意。")
     # One horizontal row, with accessible native scrolling on narrow screens.
     from html import escape
     cards=[]
