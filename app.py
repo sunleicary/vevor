@@ -65,8 +65,8 @@ show_intelligent_lfd = intelligent_operations.show_intelligent_lfd
 show_ai_fee_review = intelligent_operations.show_ai_fee_review
 show_supplier_pickup_performance = intelligent_operations.show_supplier_pickup_performance
 
-APP_VERSION = "6.0"
-APP_NAME = "VevorTMS"
+APP_VERSION = "6.4.2"
+APP_NAME = "VevorGTMS"
 st.set_page_config(page_title=f"司顺国际物流港后运营工作台 · {APP_NAME} {APP_VERSION}", page_icon="🚢", layout="wide")
 apply_theme()
 
@@ -108,7 +108,19 @@ def grid(data, key="default"):
                        file_name="港后货柜查询.csv", mime="text/csv",
                        key=f"download_csv_{key}")
 
+if st.query_params.get('pod'):
+    from electronic_pod import driver_page
+    driver_page(st.query_params.get('pod'))
+    st.stop()
+
 user = login_gate()
+if st.query_params.get('pod_admin') == '1':
+    if not is_admin(user):
+        st.error('Access denied')
+    else:
+        from electronic_pod import admin_page
+        admin_page(user)
+    st.stop()
 
 supplier_pages = auth.SUPPLIER_PAGES
 SUPPLIER_GROUP = auth.SUPPLIER_GROUP
@@ -142,7 +154,7 @@ def render_sidebar_account():
         st.markdown(f'<div class="gtms-version"><span>Version {escape(str(APP_VERSION))}</span><span title="当前配置的数据库类型（非实时健康检查）"><i></i>{backend}</span></div>', unsafe_allow_html=True)
 
 with st.sidebar:
-    st.markdown('<div class="vevor-sidebar-logo">VEVOR® <b class="gtms-brand-suffix">TMS</b><span>全球运输管理系统</span></div>', unsafe_allow_html=True)
+    st.markdown('<div class="vevor-sidebar-logo">VEVOR® <b class="gtms-brand-suffix">GTMS</b><span>全球运输管理系统</span></div>', unsafe_allow_html=True)
     # Business domains; labels are kept separate from legacy handlers.
     navigation = auth.navigation_for(user)
     allowed_modules = permitted_modules(user)
@@ -187,6 +199,7 @@ with st.sidebar:
                 ):
                     st.session_state["gtms_active_module"] = item
                     st.rerun()
+
     page_aliases = {
         "货柜详细信息查询": "货柜详情",
         "用户管理": "用户管理",
@@ -202,6 +215,13 @@ with st.sidebar:
     if module in ("港后运营工作台-美国", "港后运营工作台-非美国"):
         # Preserve all existing reporting functions inside the operations workbench.
         workbench_views = {
+            "港后运营驾驶舱": "港后运营驾驶舱",
+            "今日运营待办": "今日运营待办",
+            "货柜全生命周期监控": "货柜全生命周期监控",
+            "未来14天运营压力预测": "未来14天运营压力预测",
+            "港后供应商运营分析": "港后供应商运营分析",
+            "海外仓接收与送仓分析": "海外仓接收与送仓分析",
+            "LFD及异常费用风险": "LFD及异常费用风险",
             "运营总览": "运营总览",
             "全美港后供应商总览": "全美港后供应商总览",
             "货柜查询": "货柜查询",
@@ -213,7 +233,7 @@ with st.sidebar:
         if module.endswith("非美国"):
             workbench_views["非美国港后供应商总览"] = workbench_views.pop("全美港后供应商总览")
             workbench_views.pop("港后供应商KPI考核")
-        view = st.selectbox("工作台视图", list(workbench_views), key="gtms_workbench_view_"+module)
+        view = "运营总览"
         page = workbench_views[view]
     render_sidebar_account()
 
@@ -504,14 +524,15 @@ with st.sidebar:
     if module == "港后运营工作台-美国":
         region_options = ["美国所有区域"] + sorted(set(df.loc[us_mask,"运营区域选项"].dropna()) - {"美国所有区域"})
     elif module == "港后运营工作台-非美国":
-        region_options = ["非美国所有区域"] + sorted(set(df.loc[~us_mask,"运营区域选项"].dropna()) - {"非美国所有区域"})
+        region_options = ["非美国所有国家"] + sorted(set(country_names.loc[~us_mask].replace("", "国家未填写")) - {"非美国所有国家"})
     elif page in ARRIVAL_PAGES:
         region_options = [country_all] + sorted(set(df.loc[country_mask, "运营区域选项"].dropna()) - {country_all})
-    if st.session_state.get("gtms_filter_region") not in region_options:
-        st.session_state["gtms_filter_region"] = region_options[0]
-    selected_region = st.selectbox("运营区域", region_options, key="gtms_filter_region")
+    region_key = "gtms_filter_non_us_country" if module == "港后运营工作台-非美国" else "gtms_filter_region"
+    if st.session_state.get(region_key) not in region_options:
+        st.session_state[region_key] = region_options[0]
+    selected_region = st.selectbox("目的仓国家" if module == "港后运营工作台-非美国" else "运营区域", region_options, key=region_key)
     if module == "港后运营工作台-非美国":
-        scope = df.loc[~us_mask & (True if selected_region == "非美国所有区域" else df["运营区域选项"].eq(selected_region))]
+        scope = df.loc[~us_mask & (True if selected_region == "非美国所有国家" else country_names.replace("", "国家未填写").eq(selected_region))]
     elif module == "港后运营工作台-美国":
         scope = df.loc[us_mask & (True if selected_region == "美国所有区域" else df["运营区域选项"].eq(selected_region))]
     elif page in ARRIVAL_PAGES and selected_region == country_all:
@@ -529,14 +550,17 @@ with st.sidebar:
         if v and v.casefold() not in ("nan", "none", "null")
     )
     supplier_choices = ["美国所有拖车商" if selected_region == "美国所有区域" else "全部拖车商"] + supplier_options
-    if st.session_state.get("gtms_filter_supplier") not in supplier_choices:
-        st.session_state["gtms_filter_supplier"] = supplier_choices[0]
-    selected_supplier = st.selectbox("港后拖车商", supplier_choices, key="gtms_filter_supplier")
+    supplier_key = "gtms_filter_non_us_supplier" if module == "港后运营工作台-非美国" else "gtms_filter_supplier"
+    if st.session_state.get(supplier_key) not in supplier_choices:
+        st.session_state[supplier_key] = supplier_choices[0]
+    selected_supplier = st.selectbox("港后拖车商", supplier_choices, key=supplier_key)
     if module in ("港后运营工作台-美国", "港后运营工作台-非美国"):
         non_us_workbench = module.endswith("非美国")
         today_filter = date.today()
         eta_prefix = "gtms_non_us_workbench" if non_us_workbench else "gtms_us_workbench"
         default_range = (today_filter - timedelta(days=14), today_filter + timedelta(days=14))
+        if page in ("港后运营驾驶舱", "今日运营待办", "货柜全生命周期监控", "未来14天运营压力预测", "港后供应商运营分析", "海外仓接收与送仓分析", "LFD及异常费用风险"):
+            st.caption("当前视图使用全量台账，ETA范围不限制运营风险。")
         eta_enabled = st.checkbox("启用 ETA 范围筛选", value=True, key=eta_prefix+"_eta_enabled")
         eta_range = st.date_input("ETA范围（含起止日）", value=default_range,
                                   format="YYYY/MM/DD", key=eta_prefix+"_eta_range", disabled=not eta_enabled)
@@ -552,6 +576,15 @@ with st.sidebar:
                 default_eta_range = (today_filter - timedelta(days=14), today_filter + timedelta(days=14))
                 eta_range_key = "gtms_filter_eta_range"
             eta_range = st.date_input("ETA范围（含起止日）", value=default_eta_range, key=eta_range_key)
+
+if module in ("港后运营工作台-美国", "港后运营工作台-非美国"):
+    import operations_cockpit
+    if page in operations_cockpit.VIEWS:
+        cockpit_scope = scope.copy()
+        if selected_supplier not in ("美国所有拖车商", "全部拖车商"):
+            cockpit_scope = cockpit_scope.loc[cockpit_scope["港后拖车行"].fillna("").astype(str).str.strip().eq(selected_supplier)]
+        operations_cockpit.show(cockpit_scope, page, module)
+        st.stop()
 
 if module in ("港后运营工作台-美国", "港后运营工作台-非美国"):
     overview_names = [None] + (sorted(scope["目的仓国家"].fillna("").astype(str).str.strip().replace("", "国家未填写").unique().tolist()) if non_us_workbench else ["新泽西 NJ", "萨凡纳 SAV", "洛杉矶 LA/LB", "休斯顿 HOU", "芝加哥 CHI", "亚特兰大 ATL"])
@@ -694,16 +727,129 @@ elif page == "运营总览":
                 ("LFD三天内", z["风险"].eq("LFD 3天内")),
                 ("到港/站未记录提柜", arrived & ~picked),
             ]
-            selected_metric_key = f"overview_selected_metric_{i}"
-            for metric_idx, (col, (label, mask)) in enumerate(zip(st.columns(len(metric_masks)), metric_masks)):
-                count = int(mask.sum())
+            selected_metric_key = f"overview_selected_metric_{module}_{i}"
+            st.markdown("#### 01 · 货柜运营总览")
+            metric_groups = [list(range(len(metric_masks)))]
+            def render_overview_cards(indices):
+                for col, metric_idx in zip(st.columns(len(indices)), indices):
+                    label, mask = metric_masks[metric_idx]
+                    count = int(mask.sum())
+                    with col:
+                        if st.button(f"{label}\n\n**{count:,}**", key=f"overview_metric_{i}_{metric_idx}",
+                                     help=f"点击查看「{label}」的 {count:,} 条货柜记录",
+                                     disabled=count == 0, use_container_width=True):
+                            st.session_state[selected_metric_key] = (
+                                None if st.session_state.get(selected_metric_key) == metric_idx else metric_idx
+                            )
+            for indices in metric_groups:
+                render_overview_cards(indices)
+            st.markdown("#### 02 · 我的待办")
+            import operations_cockpit
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+            todo_today = pd.Timestamp(datetime.now(ZoneInfo("America/New_York")).date())
+            todo = operations_cockpit.calculate(z, todo_today)
+            todo_fields = operations_cockpit.RISKS
+            todo_total = int(todo[todo_fields].any(axis=1).sum())
+            st.caption(f"全部运营待办 · {todo_total:,} 柜（按台账记录去重）｜按当前国家/区域、拖车商及 ETA 筛选；暂未按个人责任人分配。")
+            todo_groups = [
+                ("紧急处理", ["LFD已超期", "LFD今日到期", "送仓超期", "还空超期"]),
+                ("今日执行", ["今日应送未送", "今日应还未还", "可提未约仓"]),
+                ("风险与信息核实", ["LFD未来3天", "缺少LFD", "卸柜待反馈"]),
+            ]
+            todo_key = f"overview_todo_selected_{module}_{i}"
+            for group_idx, (col, (group_label, fields)) in enumerate(zip(st.columns(3), todo_groups)):
                 with col:
-                    if st.button(f"{label}\n\n**{count:,}**", key=f"overview_metric_{i}_{metric_idx}",
-                                 help=f"点击查看「{label}」的 {count:,} 条货柜记录",
-                                 disabled=count == 0, use_container_width=True):
-                        st.session_state[selected_metric_key] = (
-                            None if st.session_state.get(selected_metric_key) == metric_idx else metric_idx
-                        )
+                    with st.container(border=True, key=f"overview_todo_group_{i}_{group_idx}"):
+                        st.markdown(f"##### {group_label}")
+                        for field_idx, field in enumerate(fields):
+                            count = int(todo[field].sum())
+                            if st.button(f"{field}  ·  **{count:,}**  ›", key=f"overview_todo_row_{i}_{group_idx}_{field_idx}", use_container_width=True, disabled=count == 0):
+                                st.session_state[todo_key] = None if st.session_state.get(todo_key) == field else field
+                                st.rerun()
+            if st.button("查看全部待办", key=f"overview_todo_all_{i}", disabled=todo_total == 0):
+                st.session_state[todo_key] = None if st.session_state.get(todo_key) == "全部待办" else "全部待办"
+                st.rerun()
+            todo_choice = st.session_state.get(todo_key)
+            if todo_choice in ["全部待办"] + todo_fields:
+                todo_mask = todo[todo_fields].any(axis=1) if todo_choice == "全部待办" else todo[todo_choice]
+                with st.container(border=True):
+                    todo_header, todo_close = st.columns([5, 1])
+                    todo_header.markdown(f"##### {todo_choice} · {int(todo_mask.sum()):,} 柜")
+                    if todo_close.button("收起待办明细", key=f"overview_todo_close_{i}"):
+                        st.session_state[todo_key] = None
+                        st.rerun()
+                    todo_rows = todo.loc[todo_mask].copy()
+                    if todo_choice == "LFD已超期":
+                        todo_rows["超期天数"] = (todo_today - pd.to_datetime(todo_rows["LFD"], errors="coerce", format="mixed").dt.normalize()).dt.days
+                        supplier_summary = (todo_rows.groupby("供应商", dropna=False)
+                            .agg(超期柜量=("LFD已超期", "size"), 最大超期天数=("超期天数", "max"))
+                            .reset_index().rename(columns={"供应商": "港后供应商"})
+                            .sort_values(["超期柜量", "最大超期天数", "港后供应商"], ascending=[False, False, True]))
+                        st.markdown("##### 按港后供应商汇总")
+                        st.dataframe(supplier_summary, hide_index=True, use_container_width=True)
+                        supplier_options = supplier_summary["港后供应商"].tolist()
+                        supplier_choice = st.selectbox("查看港后供应商超期货柜", ["全部供应商"] + supplier_options, key=f"overview_todo_lfd_supplier_{i}")
+                        if supplier_choice != "全部供应商":
+                            todo_rows = todo_rows.loc[todo_rows["供应商"].eq(supplier_choice)]
+                        todo_rows = todo_rows.sort_values(["供应商", "超期天数"], ascending=[True, False])
+                        st.caption(f"当前明细 {len(todo_rows):,} 柜；LFD已过且缺少实际提柜记录，需核实。")
+                    elif todo_choice == "LFD今日到期":
+                        supplier_summary = (todo_rows.groupby("供应商", dropna=False)
+                            .size().reset_index(name="今日到期柜量")
+                            .rename(columns={"供应商": "港后供应商"})
+                            .sort_values(["今日到期柜量", "港后供应商"], ascending=[False, True]))
+                        st.markdown("##### 按港后供应商汇总")
+                        st.dataframe(supplier_summary, hide_index=True, use_container_width=True)
+                        supplier_options = supplier_summary["港后供应商"].tolist()
+                        supplier_choice = st.selectbox("查看港后供应商今日到期货柜", ["全部供应商"] + supplier_options, key=f"overview_todo_lfd_today_supplier_{i}")
+                        if supplier_choice != "全部供应商":
+                            todo_rows = todo_rows.loc[todo_rows["供应商"].eq(supplier_choice)]
+                        todo_rows = todo_rows.sort_values("供应商")
+                        st.caption(f"当前明细 {len(todo_rows):,} 柜；LFD今日到期且缺少实际提柜记录，需核实。")
+                    elif todo_choice in ["LFD未来3天", "缺少LFD"]:
+                        count_label = "未来3天到期柜量" if todo_choice == "LFD未来3天" else "缺少LFD柜量"
+                        supplier_summary = (todo_rows.groupby("供应商", dropna=False)
+                            .size().reset_index(name=count_label)
+                            .rename(columns={"供应商": "港后供应商"})
+                            .sort_values([count_label, "港后供应商"], ascending=[False, True]))
+                        st.markdown("##### 按港后供应商汇总")
+                        st.dataframe(supplier_summary, hide_index=True, use_container_width=True)
+                        supplier_choice = st.selectbox("查看港后供应商货柜明细", ["全部供应商"] + supplier_summary["港后供应商"].tolist(), key=f"overview_todo_lfd_other_{i}_{todo_choice}")
+                        if supplier_choice != "全部供应商":
+                            todo_rows = todo_rows.loc[todo_rows["供应商"].eq(supplier_choice)]
+                        todo_rows["_lfd_sort"] = pd.to_datetime(todo_rows["LFD"], errors="coerce", format="mixed")
+                        todo_rows = todo_rows.sort_values(["供应商", "_lfd_sort"], na_position="last")
+                        st.caption(f"当前明细 {len(todo_rows):,} 柜；缺少节点记录需核实。")
+                    elif todo_choice in ["今日应送未送", "今日应还未还", "可提未约仓"]:
+                        count_label = todo_choice + "柜量"
+                        supplier_summary = (todo_rows.groupby("供应商", dropna=False)
+                            .size().reset_index(name=count_label)
+                            .rename(columns={"供应商": "港后供应商"})
+                            .sort_values([count_label, "港后供应商"], ascending=[False, True]))
+                        st.markdown("##### 按港后供应商汇总")
+                        st.dataframe(supplier_summary, hide_index=True, use_container_width=True)
+                        supplier_choice = st.selectbox("查看港后供应商货柜明细", ["全部供应商"] + supplier_summary["港后供应商"].tolist(), key=f"overview_todo_execution_supplier_{i}_{todo_choice}")
+                        if supplier_choice != "全部供应商":
+                            todo_rows = todo_rows.loc[todo_rows["供应商"].eq(supplier_choice)]
+                        todo_rows = todo_rows.sort_values("供应商", kind="stable")
+                        st.caption(f"当前明细 {len(todo_rows):,} 柜；缺少节点记录需核实。")
+                    elif todo_choice in ["送仓超期", "还空超期"]:
+                        due_col = "预约日期" if todo_choice == "送仓超期" else "还空计划日期"
+                        todo_rows["超期天数"] = (todo_today - todo_rows[due_col]).dt.days
+                        warehouse_summary = (todo_rows.groupby("仓库", dropna=False)
+                            .agg(超期柜量=("超期天数", "size"), 最大超期天数=("超期天数", "max"))
+                            .reset_index().rename(columns={"仓库": "海外仓"})
+                            .sort_values(["超期柜量", "最大超期天数", "海外仓"], ascending=[False, False, True]))
+                        st.markdown("##### 按海外仓汇总")
+                        st.dataframe(warehouse_summary, hide_index=True, use_container_width=True)
+                        warehouse_choice = st.selectbox("查看海外仓超期货柜", ["全部海外仓"] + warehouse_summary["海外仓"].tolist(), key=f"overview_todo_wh_{i}_{due_col}")
+                        if warehouse_choice != "全部海外仓":
+                            todo_rows = todo_rows.loc[todo_rows["仓库"].eq(warehouse_choice)]
+                        todo_rows = todo_rows.sort_values(["仓库", "超期天数"], ascending=[True, False])
+                        st.caption(f"当前明细 {len(todo_rows):,} 柜；按台账计划日期判断超期，缺少实际节点记录需核实。")
+                    operations_cockpit.details(todo_rows, f"overview_todo_export_{i}")
+            st.caption("各类待办可能重叠；缺少节点记录需核实。")
             selected_metric = st.session_state.get(selected_metric_key)
             if selected_metric is not None and 0 <= selected_metric < len(metric_masks):
                 detail_label, detail_mask = metric_masks[selected_metric]
@@ -717,228 +863,7 @@ elif page == "运营总览":
                     st.caption("明细受当前区域、拖车商及 ETA 范围筛选影响；缺少提柜记录不代表确认未提柜。")
                     grid(detail_rows, key=f"metric_detail_{i}_{selected_metric}")
 
-            st.markdown("### 🚨 区域港后供应商 LFD 预警统计")
-            with st.container(border=True):
-                st.caption("缺少提箱记录不等于确认未提箱。")
-                alert_data = z.copy()
-                alert_data["港后供应商"] = alert_data["港后拖车行"].fillna("").astype(str).str.strip()
-                alert_data.loc[alert_data["港后供应商"].isin(
-                    ["", "nan", "None", "港后拖车测试"]), "港后供应商"] = "待分配/未记录"
-                alert_types = ["LFD已过/提箱待核实", "LFD 3天内", "提箱晚于LFD"]
-                alert_data["是否LFD预警"] = alert_data["风险"].isin(alert_types)
-                if alert_data.empty:
-                    st.info("当前区域及筛选条件下没有货柜记录。")
-                else:
-                    vendor_totals = alert_data.groupby("港后供应商").size().rename("区域内供应商总柜量")
-                    vendor_alerts = (pd.crosstab(alert_data["港后供应商"], alert_data["风险"])
-                                     .reindex(index=vendor_totals.index, columns=alert_types, fill_value=0))
-                    vendor_alerts = vendor_alerts.rename(columns={
-                        "LFD已过/提箱待核实": "LFD已过待核实",
-                        "LFD 3天内": "LFD三天内",
-                        "提箱晚于LFD": "提箱晚于LFD"})
-                    vendor_alerts.insert(0, "区域内供应商总柜量", vendor_totals)
-                    vendor_alerts["预警合计"] = vendor_alerts[
-                        ["LFD已过待核实", "LFD三天内", "提箱晚于LFD"]].sum(axis=1)
-                    vendor_alerts["预警占比(%)"] = (
-                        vendor_alerts["预警合计"] / vendor_alerts["区域内供应商总柜量"] * 100
-                    ).round(1)
-                    vendor_alerts = vendor_alerts.sort_values(
-                        ["预警合计", "区域内供应商总柜量"], ascending=False).reset_index()
-                    table_col, chart_col = st.columns([3,2])
-                    table_col.dataframe(vendor_alerts, hide_index=True, use_container_width=True, height=min(340, 38+35*len(vendor_alerts)))
-                    table_col.download_button("导出该区域供应商LFD预警汇总 CSV",
-                        vendor_alerts.to_csv(index=False).encode("utf-8-sig"),
-                        file_name=f"港后供应商LFD预警_{i}.csv", mime="text/csv",
-                        key=f"overview_vendor_lfd_export_{i}")
-                    warning_rows = alert_data[alert_data["是否LFD预警"]]
-                    if not warning_rows.empty:
-                        chart_col.markdown("##### 各供应商 LFD 预警柜量")
-                        plot = vendor_alerts.set_index("港后供应商")[
-                            ["LFD已过待核实", "LFD三天内", "提箱晚于LFD"]]
-                        chart_col.bar_chart(plot, horizontal=True, color=["#ba3c43","#d99b31","#547ca5"],
-                                     height=max(190, min(320, len(plot) * 28)))
-                        with st.expander("🔎 按供应商查看 LFD 预警货柜明细", expanded=False):
-                            suppliers = vendor_alerts.loc[
-                                vendor_alerts["预警合计"] > 0, "港后供应商"].tolist()
-                            selected_vendor = st.selectbox("港后拖车商", ["全部供应商"] + suppliers,
-                                key=f"overview_vendor_lfd_select_{i}")
-                            selected_type = st.selectbox("LFD预警类型", ["全部类型"] + alert_types,
-                                key=f"overview_vendor_lfd_type_{i}")
-                            details = warning_rows
-                            if selected_vendor != "全部供应商":
-                                details = details[details["港后供应商"].eq(selected_vendor)]
-                            if selected_type != "全部类型":
-                                details = details[details["风险"].eq(selected_type)]
-                            details = details.sort_values("LFD_dt", na_position="last")
-                            st.caption(f"符合条件 {len(details):,} 柜")
-                            grid(details, key=f"overview_vendor_lfd_detail_{i}")
 
-            st.markdown("### 📊 区域业务与拖车商分配")
-            chart_left, chart_right = st.columns([1, 1], gap="large")
-            with chart_left:
-                with st.container(border=True):
-                    st.markdown("#### 各区域总业务柜量")
-                    volume = z["区域"].value_counts().sort_values(ascending=True)
-                    if volume.empty:
-                        st.info("当前范围内暂无货柜记录")
-                    else:
-                        st.bar_chart(volume, horizontal=True, height=240,
-                                     x_label="柜量", y_label="运营区域")
-            with chart_right:
-                with st.container(border=True):
-                    st.markdown("#### 各区域港后拖车商占比")
-                    share_data = z[["区域", "港后拖车行"]].copy()
-                    share_data["港后拖车行"] = share_data["港后拖车行"].fillna("").astype(str).str.strip()
-                    share_data.loc[share_data["港后拖车行"].eq(""), "港后拖车行"] = "未分配/未记录"
-                    counts = pd.crosstab(share_data["区域"], share_data["港后拖车行"])
-                    if counts.empty:
-                        st.info("当前范围内暂无货柜记录")
-                    else:
-                        shares = counts.div(counts.sum(axis=1), axis=0).mul(100).round(2)
-                        chart_rows = (counts.stack().rename("柜量").to_frame()
-                                      .join(shares.stack().rename("占比"))
-                                      .reset_index().rename(columns={"港后拖车行": "港后拖车商"}))
-                        chart_rows["区域总柜量"] = chart_rows.groupby("区域")["柜量"].transform("sum")
-                        chart_rows["图上标签"] = chart_rows.apply(
-                            lambda row: f'{int(row["柜量"]):,}柜 · {row["占比"]:.1f}%',
-                            axis=1)
-                        base_encoding = {
-                            "y": {"field": "区域", "type": "nominal", "title": "运营区域",
-                                  "sort": list(counts.index)},
-                            "x": {"field": "占比", "type": "quantitative", "stack": "zero",
-                                  "title": "占比 (%)", "scale": {"domain": [0, 100]}},
-                            "color": {"field": "港后拖车商", "type": "nominal",
-                                      "legend": {"orient": "bottom", "title": "港后拖车商"}},
-                            "order": {"field": "港后拖车商", "type": "nominal"},
-                            "tooltip": [
-                                {"field": "区域", "type": "nominal"},
-                                {"field": "港后拖车商", "type": "nominal"},
-                                {"field": "柜量", "type": "quantitative", "format": ","},
-                                {"field": "占比", "type": "quantitative", "format": ".2f", "title": "占比 (%)"},
-                                {"field": "区域总柜量", "type": "quantitative", "format": ","},
-                            ],
-                        }
-                        st.vega_lite_chart({
-                            "data": {"values": chart_rows.to_dict("records")},
-                            "height": 220,
-                            "layer": [
-                                {"mark": {"type": "bar", "cornerRadiusEnd": 2},
-                                 "encoding": base_encoding},
-                                {"transform": [{"filter": "datum['占比'] >= 13"}],
-                                 "mark": {"type": "text", "color": "white", "fontSize": 10,
-                                          "fontWeight": "bold", "baseline": "middle"},
-                                 "encoding": {
-                                     "y": base_encoding["y"],
-                                     "x": base_encoding["x"],
-                                     "detail": {"field": "港后拖车商", "type": "nominal"},
-                                     "order": base_encoding["order"],
-                                     "text": {"field": "图上标签", "type": "nominal"},
-                                 }},
-                            ],
-                            "view": {"stroke": None},
-                        }, use_container_width=True, key=f"overview_supplier_share_{i}")
-                        st.caption("色块显示柜量与占比；占比不足13%的色块请悬停查看，避免标签重叠。")
-            if not z.empty:
-                with st.expander("🔎 区域柜量及港后拖车商占比 · 条件查询", expanded=False):
-                    st.caption("在当前 ETA、区域和拖车商全局筛选范围内进一步查询；占比以所选区域的全部货柜为分母。")
-                    query_data = z[["区域", "港后拖车行"]].copy()
-                    query_data["港后拖车商"] = query_data["港后拖车行"].fillna("").astype(str).str.strip()
-                    query_data.loc[query_data["港后拖车商"].eq(""), "港后拖车商"] = "未分配/未记录"
-                    query_regions = sorted(query_data["区域"].dropna().unique().tolist())
-                    qc1, qc2, qc3 = st.columns([1, 1.3, 1], gap="medium")
-                    with qc1:
-                        query_region = st.selectbox("运营区域", ["全部区域"] + query_regions,
-                                                    key=f"overview_query_region_{i}")
-                    region_scope = query_data if query_region == "全部区域" else query_data[
-                        query_data["区域"].eq(query_region)]
-                    query_vendors = sorted(region_scope["港后拖车商"].unique().tolist())
-                    with qc2:
-                        query_vendor = st.selectbox("港后拖车商", ["全部拖车商"] + query_vendors,
-                                                    key=f"overview_query_vendor_{i}")
-                    with qc3:
-                        query_view = st.selectbox("统计视图", ["供应商占比明细", "区域汇总", "货柜记录"],
-                                                  key=f"overview_query_view_{i}")
-                    query_filtered = region_scope if query_vendor == "全部拖车商" else region_scope[
-                        region_scope["港后拖车商"].eq(query_vendor)]
-                    # Denominators stay based on the entire region after the global filters,
-                    # so choosing one vendor does not incorrectly inflate its share to 100%.
-                    region_totals = query_data.groupby("区域").size().rename("区域总柜量")
-                    detail_counts = (query_filtered.groupby(["区域", "港后拖车商"])
-                                     .size().rename("供应商柜量").reset_index())
-                    detail_counts = detail_counts.merge(region_totals.reset_index(), on="区域", how="left")
-                    detail_counts["占比 (%)"] = (
-                        detail_counts["供应商柜量"].div(detail_counts["区域总柜量"]).mul(100).round(2))
-                    detail_counts = detail_counts.sort_values(
-                        ["区域", "供应商柜量"], ascending=[True, False])
-                    st.caption(f"当前匹配 {len(query_filtered):,} 柜 · "
-                               f"区域基数 {len(region_scope):,} 柜")
-                    if query_view == "供应商占比明细":
-                        st.dataframe(detail_counts, hide_index=True, use_container_width=True)
-                        result_csv = detail_counts.to_csv(index=False).encode("utf-8-sig")
-                    elif query_view == "区域汇总":
-                        region_summary = (query_filtered.groupby("区域").size().rename("匹配柜量")
-                                          .reset_index().merge(region_totals.reset_index(), on="区域"))
-                        region_summary["占比 (%)"] = (
-                            region_summary["匹配柜量"].div(region_summary["区域总柜量"]).mul(100).round(2))
-                        st.dataframe(region_summary, hide_index=True, use_container_width=True)
-                        result_csv = region_summary.to_csv(index=False).encode("utf-8-sig")
-                    else:
-                        matched_rows = z.loc[query_filtered.index].copy()
-                        grid(matched_rows, key=f"overview_query_containers_{i}")
-                        result_csv = None
-                    if result_csv is not None:
-                        st.download_button("导出当前查询结果 CSV", result_csv,
-                                           file_name="区域港后拖车商占比查询.csv",
-                                           mime="text/csv", key=f"overview_query_export_{i}")
-
-            st.markdown("### 🚢 近期船舶与到港计划")
-            with st.container(border=True):
-                ships = z.copy()
-                ships["船舶/航次"] = (
-                    ships["实际船名"].fillna("").astype(str).str.strip().replace("", "未记录")
-                    + " / " +
-                    ships["实际航次"].fillna("").astype(str).str.strip().replace("", "未记录"))
-                ships["卸货港"] = ships["卸货港"].fillna("").astype(str).str.strip().replace("", "未记录")
-                terminal_candidates = ["卸货码头", "目的港码头", "码头", "Terminal"]
-                ships["停靠码头"] = pd.Series(pd.NA, index=ships.index, dtype="string")
-                for terminal_col in terminal_candidates:
-                    if terminal_col in ships.columns:
-                        candidate = ships[terminal_col].astype("string").str.strip().replace("", pd.NA)
-                        ships["停靠码头"] = ships["停靠码头"].fillna(candidate)
-                ships["停靠码头"] = ships["停靠码头"].fillna("未记录")
-                ships["预计到港 ETA"] = pd.to_datetime(ships.get("卸货港ETA日期", pd.Series("", index=ships.index)), errors="coerce", format="mixed").dt.strftime("%Y-%m-%d").fillna("未记录")
-                ships["实际到港 ATA"] = pd.to_datetime(ships.get("卸货港ATA日期", pd.Series("", index=ships.index)), errors="coerce", format="mixed").dt.strftime("%Y-%m-%d").fillna("未记录")
-                discharge_dt = pd.to_datetime(
-                    ships["目的港/站卸柜日期"], errors="coerce", format="mixed")
-                ships["最终卸柜日期"] = discharge_dt.dt.strftime("%Y-%m-%d").fillna("未记录")
-                ships["船公司"] = ships["船公司"].fillna("").astype(str).str.strip().replace("", "未记录")
-                summary = (
-                    ships.groupby(["船公司", "船舶/航次", "卸货港", "停靠码头",
-                                   "预计到港 ETA", "实际到港 ATA", "最终卸柜日期"],
-                                  dropna=False)
-                    .size().reset_index(name="柜量"))
-                summary["_sort_eta"] = pd.to_datetime(summary["预计到港 ETA"], errors="coerce")
-                summary = summary.sort_values(
-                    ["_sort_eta", "船公司", "船舶/航次"], ascending=[True, True, True],
-                    na_position="last").drop(columns="_sort_eta")
-                st.caption(f"共 {len(summary):,} 条船舶靠港计划记录，涉及 {len(ships):,} 柜；"
-                           "按卸货港和码头区分，ETA 从早到晚排列。")
-                if ships["停靠码头"].eq("未记录").all():
-                    st.info("当前数据库尚无停靠码头信息。已显示卸货港；如源文件包含码头字段，"
-                            "请在数据管理重新上传，以便补充码头信息。")
-                st.dataframe(summary, hide_index=True, use_container_width=True, height=420)
-                st.download_button(
-                    "导出船舶靠港计划 CSV",
-                    summary.to_csv(index=False).encode("utf-8-sig"),
-                    file_name="美国港后船舶靠港计划.csv",
-                    mime="text/csv", key=f"ship_schedule_export_{i}")
-            st.subheader("重点货柜明细")
-            choices = st.multiselect("风险筛选", ["LFD已过/提箱待核实", "LFD 3天内", "提箱晚于LFD", "缺少LFD"],
-                                    default=["LFD已过/提箱待核实", "LFD 3天内", "提箱晚于LFD"],
-                                    key=f"overview_filter_{i}")
-            focused = z[z["风险"].isin(choices)].sort_values("LFD_dt", na_position="last")
-            st.caption(f"匹配 {len(focused):,} 条；缺少提柜记录不等于确认未提柜。")
-            grid(focused.head(1000), key=f"overview_{i}")
 elif page == "货柜查询":
     term = st.text_input("搜索柜号 / 提单号 / 船名 / 排柜单号")
     if term:
