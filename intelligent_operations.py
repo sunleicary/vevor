@@ -17,7 +17,7 @@ def export(df,key,name):
 LFD_SCHEMA_VERSION = 2
 
 def show_intelligent_lfd(df):
-    st.title("智能LFD预警与自动催办")
+    st.title("智能LFD预警与自动催办-美国")
     from datetime import datetime
     from zoneinfo import ZoneInfo
     today = datetime.now(ZoneInfo("America/New_York")).date()
@@ -75,7 +75,11 @@ def show_intelligent_lfd(df):
     status = c.selectbox("风险等级",["全部"]+labels,key="int_lfd_status_v2")
     if status!="全部": detail=detail[detail["预警"].eq(status)]
     detail=detail.assign(_priority=detail["预警"].map({v:i for i,v in enumerate(labels)})).sort_values(["_priority","距LFD天数"],na_position="last")
-    columns=[c for c in ["排柜单号","箱号","区域","港后拖车行","LFD","距LFD天数","预警"] if c in detail]
+    time_fields = {"ETA": "ETA日期", "ATA": "ATA日期", "实际卸柜时间": "目的港/站卸柜日期", "进口实际提箱时间": "进口实际提箱时间"}
+    for label, source in time_fields.items():
+        detail[label] = detail[source] if source in detail else ""
+    columns=[c for c in ["排柜单号","箱号","区域","港后拖车行","ETA","ATA","实际卸柜时间","进口实际提箱时间","LFD","距LFD天数","预警"] if c in detail]
+    st.caption("已记录实际提箱或后续完成节点的货柜不纳入当前风险清单，因此实际提箱时间通常为空。")
     st.dataframe(detail[columns],hide_index=True,use_container_width=True)
     export(detail[columns],"int_lfd_csv","智能LFD预警.csv")
     if supplier!="全部" and not detail.empty:
