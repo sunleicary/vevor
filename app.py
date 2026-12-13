@@ -545,8 +545,13 @@ if page == "运营总览" and module == "港后运营工作台-美国":
     workbench_actual = capacity_execution(DB, df.loc[df["目的仓国家"].map(is_us_country)])
 # Shared sidebar filters for operational reports. Always use post-port supplier field.
 # The date range is inclusive; missing/invalid ETA is excluded only when a range is enabled.
-with st.sidebar:
-    st.markdown('<div class="gtms-filter-title">运营数据筛选</div>', unsafe_allow_html=True)
+from contextlib import nullcontext
+arrival_monitor = page in ARRIVAL_PAGES
+workbench_filter = module in ("港后运营工作台-美国", "港后运营工作台-非美国")
+if page == "港后拖车商DO分配":
+    st.title("港后拖车商DO分配")
+do_filter = st.expander("筛选条件", expanded=False) if page == "港后拖车商DO分配" else None
+with (nullcontext() if (arrival_monitor or workbench_filter) else do_filter if do_filter is not None else st.expander("筛选条件 · 运营数据", expanded=False)):
     # Keep a global option, but default to all US destinations.
     us_mask = df["目的仓国家"].map(is_us_country)
     country_names = df["目的仓国家"].fillna("").astype(str).str.strip()
@@ -568,7 +573,7 @@ with st.sidebar:
     if country_scope == "EU":
         names = country_names.str.casefold().map(EU_ALIAS_TO_COUNTRY)
         choices = ["全部国家"] + sorted(names.loc[country_mask].dropna().unique())
-        selected_country = st.selectbox("目的仓国家", choices, key="arrival_eu_country")
+        selected_country = "全部国家" if arrival_monitor else st.selectbox("目的仓国家", choices, key="arrival_eu_country")
         if selected_country != "全部国家":
             country_mask &= names.eq(selected_country)
     if module == "港后运营工作台-美国":
@@ -580,7 +585,7 @@ with st.sidebar:
     region_key = "gtms_filter_non_us_country" if module == "港后运营工作台-非美国" else "gtms_filter_region"
     if st.session_state.get(region_key) not in region_options:
         st.session_state[region_key] = region_options[0]
-    selected_region = st.selectbox("目的仓国家" if module == "港后运营工作台-非美国" else "运营区域", region_options, key=region_key)
+    selected_region = country_all if arrival_monitor else region_options[0] if workbench_filter else st.selectbox("目的仓国家" if module == "港后运营工作台-非美国" else "运营区域", region_options, key=region_key)
     if module == "港后运营工作台-非美国":
         scope = df.loc[~us_mask & (True if selected_region == "非美国所有国家" else country_names.replace("", "国家未填写").eq(selected_region))]
     elif module == "港后运营工作台-美国":
@@ -603,19 +608,16 @@ with st.sidebar:
     supplier_key = "gtms_filter_non_us_supplier" if module == "港后运营工作台-非美国" else "gtms_filter_supplier"
     if st.session_state.get(supplier_key) not in supplier_choices:
         st.session_state[supplier_key] = supplier_choices[0]
-    selected_supplier = st.selectbox("港后拖车商", supplier_choices, key=supplier_key)
+    selected_supplier = supplier_choices[0] if (arrival_monitor or workbench_filter) else st.selectbox("港后拖车商", supplier_choices, key=supplier_key)
     if module in ("港后运营工作台-美国", "港后运营工作台-非美国"):
         non_us_workbench = module.endswith("非美国")
         today_filter = date.today()
         eta_prefix = "gtms_non_us_workbench" if non_us_workbench else "gtms_us_workbench"
-        default_range = (today_filter - timedelta(days=14), today_filter + timedelta(days=14))
-        if page in ("港后运营驾驶舱", "今日运营待办", "货柜全生命周期监控", "未来14天运营压力预测", "港后供应商运营分析", "海外仓接收与送仓分析", "LFD及异常费用风险"):
-            st.caption("当前视图使用全量台账，ETA范围不限制运营风险。")
-        eta_enabled = st.checkbox("启用 ETA 范围筛选", value=True, key=eta_prefix+"_eta_enabled")
-        eta_range = st.date_input("ETA范围（含起止日）", value=default_range,
-                                  format="YYYY/MM/DD", key=eta_prefix+"_eta_range", disabled=not eta_enabled)
+        default_range = (today_filter.replace(day=1), (pd.Timestamp(today_filter) + pd.offsets.MonthEnd(0)).date())
+        eta_enabled = True
+        eta_range = default_range
     else:
-        eta_enabled = st.checkbox("启用 ETA 范围筛选", value=True, key="gtms_filter_eta_enabled")
+        eta_enabled = True if arrival_monitor else st.checkbox("启用 ETA 范围筛选", value=True, key="gtms_filter_eta_enabled")
         eta_range = None
         if eta_enabled:
             today_filter = date.today()
@@ -625,16 +627,7 @@ with st.sidebar:
             else:
                 default_eta_range = (today_filter - timedelta(days=14), today_filter + timedelta(days=14))
                 eta_range_key = "gtms_filter_eta_range"
-            eta_range = st.date_input("ETA范围（含起止日）", value=default_eta_range, key=eta_range_key)
-
-if module in ("港后运营工作台-美国", "港后运营工作台-非美国"):
-    import operations_cockpit
-    if page in operations_cockpit.VIEWS:
-        cockpit_scope = scope.copy()
-        if selected_supplier not in ("美国所有拖车商", "全部拖车商"):
-            cockpit_scope = cockpit_scope.loc[cockpit_scope["港后拖车行"].fillna("").astype(str).str.strip().eq(selected_supplier)]
-        operations_cockpit.show(cockpit_scope, page, module)
-        st.stop()
+            eta_range = default_eta_range if arrival_monitor else st.date_input("ETA范围（含起止日）", value=default_eta_range, key=eta_range_key)
 
 if module in ("港后运营工作台-美国", "港后运营工作台-非美国"):
     overview_names = [None] + (sorted(scope["目的仓国家"].fillna("").astype(str).str.strip().replace("", "国家未填写").unique().tolist()) if non_us_workbench else ["新泽西 NJ", "萨凡纳 SAV", "洛杉矶 LA/LB", "休斯顿 HOU", "芝加哥 CHI", "亚特兰大 ATL"])
@@ -646,13 +639,24 @@ if module in ("港后运营工作台-美国", "港后运营工作台-非美国")
                 horizontal=True, label_visibility="collapsed", key="gtms_overview_country_v2" if non_us_workbench else "gtms_overview_region_v2")
             overview_region_index = overview_names.index(overview_selected)
     with date_col:
-        if not eta_enabled:
-            date_label = "ETA · 全部日期"
-        elif eta_range is not None and len(eta_range) == 2:
-            date_label = f"ETA · {eta_range[0]:%Y/%m/%d} – {eta_range[1]:%Y/%m/%d}"
-        else:
-            date_label = "ETA · 请选择完整日期范围"
-        st.caption(date_label)
+        eta_label_col, eta_input_col = st.columns([1, 3], vertical_alignment="center")
+        eta_label_col.markdown("**ETA日期区间**")
+        eta_range = eta_input_col.date_input("ETA日期区间", value=default_range,
+                                  format="YYYY/MM/DD", key=eta_prefix+"_eta_month_v3_"+today_filter.strftime("%Y_%m"),
+                                  label_visibility="collapsed")
+if module in ("港后运营工作台-美国", "港后运营工作台-非美国"):
+    import operations_cockpit
+    if page in operations_cockpit.VIEWS:
+        cockpit_scope = scope.copy()
+        if selected_supplier not in ("美国所有拖车商", "全部拖车商"):
+            cockpit_scope = cockpit_scope.loc[cockpit_scope["港后拖车行"].fillna("").astype(str).str.strip().eq(selected_supplier)]
+        if eta_range is None or len(eta_range) != 2:
+            st.info("请选择完整的 ETA 起止日期。")
+            st.stop()
+        cockpit_scope = cockpit_scope.loc[cockpit_scope["ETA日期_dt"].dt.date.between(*eta_range)].copy()
+        operations_cockpit.show(cockpit_scope, page, module)
+        st.stop()
+
 if page == "货柜详情":
     # Standalone detail defaults to all countries; workbench entries retain their geographic scope.
     default_rows = detail_all.loc[detail_all.index.isin(scope.index)].copy() if module in ("港后运营工作台-美国", "港后运营工作台-非美国") else detail_all.copy()
@@ -664,7 +668,7 @@ if page == "货柜详情":
             default_rows = default_rows.iloc[0:0]
             period_label = "请选择完整ETA日期范围"
         else:
-            default_rows = default_rows.loc[default_rows["统计日期_dt"].dt.date.between(*eta_range)]
+            default_rows = default_rows.loc[default_rows["ETA日期_dt" if workbench_filter else "统计日期_dt"].dt.date.between(*eta_range)]
             period_label = f"{eta_range[0]:%Y/%m/%d} – {eta_range[1]:%Y/%m/%d}"
     import container_detail
     if getattr(container_detail, "DETAIL_SCHEMA_VERSION", 0) != 4:
@@ -697,14 +701,18 @@ if page in ARRIVAL_PAGES:
 if eta_enabled:
     if eta_range is not None and len(eta_range) == 2:
         start_eta, end_eta = eta_range
-        df = df[df["统计日期_dt"].dt.date.between(start_eta, end_eta)].copy()
+        eta_field = "ETA日期_dt" if workbench_filter else "统计日期_dt"
+        df = df[df[eta_field].dt.date.between(start_eta, end_eta)].copy()
     else:
         st.info("请选择完整的 ETA 起止日期。")
         st.stop()
-st.caption(f"当前记录：{len(df):,} 柜")
+if workbench_filter and eta_enabled:
+    st.caption(f"当前记录：{len(df):,} 柜 · ETA日期：{start_eta:%Y/%m/%d} — {end_eta:%Y/%m/%d}（按排柜单号去重）")
+else:
+    st.caption(f"当前记录：{len(df):,} 柜")
 
 if page == "港后拖车商DO分配":
-    show_do_assignment(user, DB, df)
+    show_do_assignment(user, DB, df, filter_container=do_filter)
     st.stop()
 
 
