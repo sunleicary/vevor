@@ -124,7 +124,7 @@ def navigation_for(user):
         navigation[SUPPLIER_GROUP] = list(SUPPLIER_MODULES)
     if is_admin(user) or canonical_role(user["role"]) == "海外仓运营人员":
         navigation[WAREHOUSE_GROUP] = list(WAREHOUSE_MODULES)
-    return navigation
+    return {group: navigation[group] for group in sorted(navigation, key=lambda group: (group == "系统管理", group == "基础主数据管理"))}
 
 def manage_roles(user):
     if not is_admin(user):
@@ -153,7 +153,7 @@ def manage_roles(user):
         st.caption("按需授权内部菜单，系统管理及供应商菜单不可授权。")
         if role == "海外仓运营人员":
             st.warning("当前内部报表未实现按仓库隔离，仅向有权查看全量数据的内部人员授权。")
-    groups = {**MODULES, SUPPLIER_GROUP: list(SUPPLIER_MODULES), WAREHOUSE_GROUP: list(WAREHOUSE_MODULES)}
+    groups = navigation_for(user)
     with st.form("role_permissions_v12_"+role):
         chosen = []
         for group, modules in groups.items():
