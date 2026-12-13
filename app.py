@@ -17,7 +17,7 @@ from global_overview import show_global_overview, is_us_country
 from theme import apply_theme
 import auth
 # Streamlit may retain imported modules across source updates.
-if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-12" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
+if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-13" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
     reload(auth)
 from auth import login_gate, manage_users, change_own_password, manage_roles, permitted_modules, is_admin
 from database_backup import show_database_backup
@@ -164,6 +164,7 @@ with st.sidebar:
     # Tree navigation: expand/collapse first-level groups and click child pages.
     short_labels = {
         "港后LFD智能预警管理": "智能LFD预警与自动催办-美国",
+        "港后LFD智能预警管理-非美国": "智能LFD预警与自动催办-非美国",
         "港口与铁路到站动态监控中心-美国": "到港 / 到站监控 · 美国",
         "港口与铁路到站动态监控中心-加拿大": "到港 / 到站监控 · 加拿大",
         "港口与铁路到站动态监控中心-澳洲": "到港 / 到站监控 · 澳洲",
@@ -205,6 +206,7 @@ with st.sidebar:
         "用户管理": "用户管理",
         "拖车行主数据管理": "港前港后拖车供应商管理",
         "港后LFD智能预警管理": "🧠 智能运营中心｜LFD预警与催办",
+        "港后LFD智能预警管理-非美国": "🧠 智能运营中心｜LFD预警与催办-非美国",
         "港后供应商绩效管理": "港后供应商KPI考核",
         "拖车行异常费用管理": "🧠 智能运营中心｜AI异常费用审核",
         "系统数据备份": "数据库备份中心",
@@ -484,12 +486,14 @@ if page == "货柜详情":
     q["柜号显示"] = q["箱号"].replace("", pd.NA).fillna(q["排柜单号"])
     
     detail_all = q
-if page == "🧠 智能运营中心｜LFD预警与催办":
+if page in ("🧠 智能运营中心｜LFD预警与催办", "🧠 智能运营中心｜LFD预警与催办-非美国"):
     import intelligent_operations
-    if getattr(intelligent_operations, "LFD_SCHEMA_VERSION", None) != 2:
+    if getattr(intelligent_operations, "LFD_SCHEMA_VERSION", None) != 3:
         from importlib import reload as reload_lfd
         reload_lfd(intelligent_operations)
-    intelligent_operations.show_intelligent_lfd(df.loc[df["目的仓国家"].map(is_us_country)].copy())
+    non_us_lfd = module == "港后LFD智能预警管理-非美国"
+    us_lfd_mask = df["目的仓国家"].map(is_us_country)
+    intelligent_operations.show_intelligent_lfd(df.loc[~us_lfd_mask if non_us_lfd else us_lfd_mask].copy(), non_us=non_us_lfd)
     st.stop()
 if page == "运营总览" and module == "港后运营工作台-美国":
     workbench_actual = capacity_execution(DB, df.loc[df["目的仓国家"].map(is_us_country)])
