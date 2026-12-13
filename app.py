@@ -163,8 +163,8 @@ with st.sidebar:
     visible_domains = [domain for domain in navigation if any(item in allowed_modules for item in navigation[domain])]
     # Tree navigation: expand/collapse first-level groups and click child pages.
     short_labels = {
-        "港后LFD智能预警管理": "智能LFD预警与自动催办-美国",
-        "港后LFD智能预警管理-非美国": "智能LFD预警与自动催办-非美国",
+        "港后LFD智能预警管理": "智能LFD预警-美国",
+        "港后LFD智能预警管理-非美国": "智能LFD预警-非美国",
         "港口与铁路到站动态监控中心-美国": "到港 / 到站监控 · 美国",
         "港口与铁路到站动态监控中心-加拿大": "到港 / 到站监控 · 加拿大",
         "港口与铁路到站动态监控中心-澳洲": "到港 / 到站监控 · 澳洲",
