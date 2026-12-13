@@ -19,7 +19,8 @@ LFD_SCHEMA_VERSION = 3
 def show_intelligent_lfd(df, non_us=False):
     dimension = "目的仓国家" if non_us else "区域"
     dimension_label = "国家" if non_us else "区域"
-    st.title("智能LFD预警-" + ("非美国" if non_us else "美国"))
+    title_col, filter_col = st.columns([5, 1], vertical_alignment="center")
+    title_col.title("智能LFD预警-" + ("非美国" if non_us else "美国"))
     from datetime import datetime
     from zoneinfo import ZoneInfo
     today = datetime.now(ZoneInfo("America/New_York")).date()
@@ -54,8 +55,8 @@ def show_intelligent_lfd(df, non_us=False):
     x.loc[days.between(2,3).fillna(False),"预警"] = labels[3]
     regions = [] if non_us else ["新泽西 NJ","萨凡纳 SAV","洛杉矶 LA/LB","休斯顿 HOU","芝加哥 CHI","亚特兰大 ATL"]
     regions += sorted(set(x[dimension])-set(regions))
-    with st.expander("筛选条件", expanded=False):
-        a,b,c = st.columns([1,1,2])
+    with filter_col.popover("筛选条件", use_container_width=True):
+        a = b = c = st.container()
         suffix = "_non_us" if non_us else "_us"
         region = a.selectbox(dimension_label,["全部"]+regions,key="int_lfd_region_v2"+suffix)
         scope = x if region=="全部" else x[x[dimension].eq(region)]
