@@ -131,7 +131,7 @@ def show_supplier_page(selected):
     if not (auth.is_supplier(user) or is_admin(user)):
         st.error("当前账号无权访问供应商工作台。")
         st.stop()
-    st.title("港后供应商运营工作台")
+    st.title("港后供应商门户")
     st.subheader(selected)
     st.caption(supplier_pages[selected])
     st.info("门户功能框架已开放。供应商数据权限绑定及业务接口尚未启用，当前不读取或修改任何货柜业务数据。")
