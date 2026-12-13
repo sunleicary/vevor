@@ -3,7 +3,7 @@ import pandas as pd
 import streamlit as st
 import altair as alt
 
-TRANSIT_SCHEMA_VERSION = "2026.12.11-dashboard-1"
+TRANSIT_SCHEMA_VERSION = "2026.12.13-diagnosis-2"
 
 REGIONS = ["洛杉矶 LA/LB", "新泽西 NJ", "萨凡纳 SAV", "休斯顿 HOU", "芝加哥 CHI", "亚特兰大 ATL"]
 CHINA_PORT = re.compile(r"中国|上海|宁波|舟山|深圳|盐田|蛇口|青岛|天津|新港|厦门|广州|南沙|大连|福州|太仓|连云港|汕头|珠海|黄埔|上海港|shanghai|ningbo|zhoushan|shenzhen|yantian|shekou|qingdao|tianjin|xingang|xiamen|guangzhou|nansha|dalian|fuzhou|taicang|lianyungang|shantou|zhuhai|huangpu|china|^CN[ A-Z]{3,4}$", re.I)
@@ -65,6 +65,65 @@ def polished_bars(series, color, unit):
     labels=base.mark_text(dy=-8,color="#3a3a40",fontSize=11).encode(text=alt.Text("数值:Q",format=",.0f" if unit=="柜" else ".1f"))
     st.altair_chart((bars+labels).properties(height=230).configure_view(stroke=None).configure_axis(gridColor="#ececf0",domain=False,labelColor="#6e6e73"),use_container_width=True,theme=None)
 
+def show_postport_diagnosis(period):
+    st.subheader("港后送仓瓶颈诊断")
+    st.caption("独立使用已送仓记录，不要求已还空；沿用上方筛选及月份口径。若按还柜月份筛选，未还空柜仍无法归月。建议选择实际送仓月份。")
+    x = period.copy()
+    if "是否退运" in x:
+        x = x.loc[~x["是否退运"].fillna("").astype(str).str.strip().str.lower().isin(["是","yes","true","1","y"])].copy()
+    arrival = x["卸货港ATA日期_dt"].where(~x["区域"].isin(REGIONS[-2:]), x["ATA日期_dt"])
+    delivery = x["实际送仓时间_dt"]
+    def parse(field):
+        return pd.to_datetime(x.get(field,pd.Series("",index=x.index)),errors="coerce",format="mixed",utc=True).dt.tz_localize(None)
+    discharge = parse("目的港/站卸柜日期")
+    pickup = parse("进口实际提箱时间")
+    stages = ["到港站至卸柜","卸柜至提柜","提柜至送仓"]
+    x["港后送仓天数"] = (delivery-arrival).dt.total_seconds()/86400
+    x = x.loc[x["港后送仓天数"].ge(0)].copy()
+    for name, a, b in zip(stages,[arrival,discharge,pickup],[discharge,pickup,delivery]):
+        x[name] = (b-a).dt.total_seconds()/86400
+    complete = x.loc[x[stages].ge(0).all(axis=1)].copy()
+    st.caption(f"港后送仓有效样本 {len(x):,}；完整且顺序有效的分段样本 {len(complete):,}；缺失或倒置 {len(x)-len(complete):,}。分段不直接认定责任。")
+    if x.empty:
+        st.info("当前筛选无有效港后送仓记录。")
+        return
+    stats = x.groupby("区域")["港后送仓天数"].agg(有效柜量="count",平均天数="mean",中位数="median",P90=lambda s:s.quantile(.9))
+    stage_means = complete.groupby("区域")[stages].mean()
+    stats = stats.join(stage_means).join(complete.groupby("区域").size().rename("完整分段柜量"))
+    stats["完整分段柜量"] = stats["完整分段柜量"].fillna(0).astype(int)
+    stats["分段覆盖率(%)"] = stats["完整分段柜量"]/stats["有效柜量"]*100
+    st.dataframe(stats.round(2),use_container_width=True)
+    if not stage_means.empty:
+        chart = stage_means.reset_index().melt(id_vars="区域",var_name="环节",value_name="天数")
+        st.altair_chart(alt.Chart(chart).mark_bar().encode(x=alt.X("区域:N",title=None),y=alt.Y("天数:Q",stack="zero"),color="环节:N",tooltip=["区域","环节","天数"]).properties(height=250),use_container_width=True)
+    selected = st.multiselect("重点诊断区域",REGIONS,default=[REGIONS[0],REGIONS[2]],key="postport_diagnosis_regions")
+    benchmark = st.number_input("港后送仓目标（天，分析假设）",min_value=0.0,value=5.0,step=0.5,key="postport_diagnosis_target")
+    advice = {"到港站至卸柜":"核查码头卸船/铁路卸柜计划及实际卸柜反馈。","卸柜至提柜":"核查放行、Available、Hold、预约及拖车产能；结合LFD优先提柜。","提柜至送仓":"核查仓库预约、接收产能、堆场停留及运输调度。"}
+    for region in selected:
+        q = x.loc[x["区域"].eq(region)].copy()
+        c = complete.loc[complete["区域"].eq(region)]
+        st.markdown("#### "+region)
+        if q.empty:
+            st.info("无有效样本。")
+            continue
+        q["超目标柜天"] = (q["港后送仓天数"]-benchmark).clip(lower=0)
+        st.write(f"平均 {q['港后送仓天数'].mean():.2f} 天；超过目标 {int(q['超目标柜天'].gt(0).sum())} 柜；超目标累计 {q['超目标柜天'].sum():.1f} 柜·天（非可保证节省）。")
+        if not c.empty:
+            bottleneck = c[stages].mean().idxmax()
+            st.warning(f"完整样本中耗时最长环节：{bottleneck}，平均 {c[bottleneck].mean():.2f} 天。{advice[bottleneck]}")
+        else:
+            st.info("缺少完整分段节点，无法判断瓶颈。")
+        for field in ["港后拖车行","实际送货仓","船公司","卸货港"]:
+            if field not in q: continue
+            grouped = q.groupby(q[field].fillna("未记录").astype(str).replace("","未记录")).agg(柜量=("港后送仓天数","size"),平均天数=("港后送仓天数","mean"),P90=("港后送仓天数",lambda s:s.quantile(.9)),超目标柜天=("超目标柜天","sum")).sort_values("超目标柜天",ascending=False)
+            with st.expander(field+" · 超目标贡献排名",expanded=field in ["港后拖车行","实际送货仓"]):
+                st.dataframe(grouped.round(2),use_container_width=True)
+        fields = ["排柜单号","箱号","港后拖车行","实际送货仓","卸货港ATA日期","ATA日期","目的港/站卸柜日期","进口实际提箱时间","实际送仓时间","港后送仓天数"]+stages+["超目标柜天"]
+        detail = q.sort_values("超目标柜天",ascending=False)[[f for f in fields if f in q]]
+        with st.expander("异常货柜明细"):
+            st.dataframe(detail.round(2),hide_index=True,use_container_width=True)
+            st.download_button("导出诊断明细",detail.to_csv(index=False).encode("utf-8-sig"),"postport_diagnosis.csv","text/csv",key="diagnosis_"+region)
+
 def show_transit_time(data, region_fn, us_fn, include_return=False):
     metrics = METRICS + (["送仓至还空时效", "港后完整作业时效", "全生命周期时效"] if include_return else [])
     main_metric = "全生命周期时效" if include_return else "全程时效"
@@ -101,7 +160,7 @@ def show_transit_time(data, region_fn, us_fn, include_return=False):
     st.caption(f"未识别为中国起运港：{int((~z['中国起运港已识别']).sum()):,} 柜。识别基于始发港口名称及常见中国港口代码。")
     if scope == "已识别中国起运港":
         z = z.loc[z["中国起运港已识别"]].copy()
-    basis_options = ["实际还柜月份","实际送仓月份","ATD出发月份"] if include_return else ["实际送仓月份","ATD出发月份"]
+    basis_options = ["实际送仓月份","实际还柜月份","ATD出发月份"] if include_return else ["实际送仓月份","ATD出发月份"]
     basis = st.radio("统计月份口径", basis_options, horizontal=True, key="transit_basis_"+str(include_return))
     field = {"实际还柜月份":"实际还柜日期_dt","实际送仓月份":"实际送仓时间_dt","ATD出发月份":"ATD日期_dt"}[basis]
     z["月份"] = z[field].dt.strftime("%Y-%m")
@@ -142,7 +201,7 @@ def show_transit_time(data, region_fn, us_fn, include_return=False):
                 st.metric(label, value if isinstance(value,str) else (f"{value:.1f}" if pd.notna(value) else "—"))
                 st.caption(unit)
     st.divider()
-    tabs = st.tabs(["区域总览","月度分析","季度分析","分段时效","线路分析","货柜明细"])
+    tabs = st.tabs(["区域总览","月度分析","季度分析","分段时效","线路分析","货柜明细","港后瓶颈诊断"])
     report = summary(valid, metrics)
     if include_return:
         for i, name in enumerate(REGIONS + ["美国合计"]):
@@ -242,4 +301,6 @@ def show_transit_time(data, region_fn, us_fn, include_return=False):
         fields = ["排柜单号","箱号","区域","始发港口","卸货港","船公司","港后拖车行","实际送货仓","ATD日期","卸货港ATA日期","ATA日期","实际送仓时间","月份","数据状态"]+(["实际还柜日期"] if include_return else [])+metrics
         st.dataframe(detail[[f for f in fields if f in detail]].round(1),hide_index=True,use_container_width=True)
         st.download_button("导出货柜明细 CSV",detail.to_csv(index=False).encode("utf-8-sig"),"transit_return_detail.csv" if include_return else "transit_detail.csv","text/csv")
+    with tabs[6]:
+        show_postport_diagnosis(period)
     st.download_button("导出月度平均时效 CSV",monthly.round(1).to_csv().encode("utf-8-sig"),"transit_return_monthly.csv" if include_return else "transit_monthly.csv","text/csv")
