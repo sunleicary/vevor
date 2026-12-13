@@ -3,7 +3,7 @@ import pandas as pd
 import streamlit as st
 import altair as alt
 
-TRANSIT_SCHEMA_VERSION = "2026.12.13-diagnosis-3"
+TRANSIT_SCHEMA_VERSION = "2026.12.13-diagnosis-4"
 
 REGIONS = ["洛杉矶 LA/LB", "新泽西 NJ", "萨凡纳 SAV", "休斯顿 HOU", "芝加哥 CHI", "亚特兰大 ATL"]
 CHINA_PORT = re.compile(r"中国|上海|宁波|舟山|深圳|盐田|蛇口|青岛|天津|新港|厦门|广州|南沙|大连|福州|太仓|连云港|汕头|珠海|黄埔|上海港|shanghai|ningbo|zhoushan|shenzhen|yantian|shekou|qingdao|tianjin|xingang|xiamen|guangzhou|nansha|dalian|fuzhou|taicang|lianyungang|shantou|zhuhai|huangpu|china|^CN[ A-Z]{3,4}$", re.I)
@@ -67,7 +67,7 @@ def polished_bars(series, color, unit):
 
 def show_postport_diagnosis(period):
     st.subheader("港后送仓瓶颈诊断")
-    st.caption("独立使用已送仓记录，不要求已还空；沿用上方筛选及月份口径。若按还柜月份筛选，未还空柜仍无法归月。建议选择实际送仓月份。")
+    st.caption("按实际送仓日期划分自然季度，独立于上方月份范围及月份口径；沿用起运港及高级业务筛选，不要求已还空。")
     x = period.copy()
     if "是否退运" in x:
         x = x.loc[~x["是否退运"].fillna("").astype(str).str.strip().str.lower().isin(["是","yes","true","1","y"])].copy()
@@ -80,6 +80,14 @@ def show_postport_diagnosis(period):
     stages = ["到港站至卸柜","卸柜至提柜","提柜至送仓"]
     x["港后送仓天数"] = (delivery-arrival).dt.total_seconds()/86400
     x = x.loc[x["港后送仓天数"].ge(0)].copy()
+    x["诊断季度"] = x["实际送仓时间_dt"].dt.to_period("Q").astype(str)
+    quarters = sorted(x["诊断季度"].unique(), reverse=True)
+    if not quarters:
+        st.info("当前业务筛选范围无有效送仓季度。")
+        return
+    quarter = st.selectbox("诊断季度", quarters, key="postport_diagnosis_quarter")
+    x = x.loc[x["诊断季度"].eq(quarter)].copy()
+    st.caption(f"诊断范围：{quarter} · 按实际送仓日期 · 仅统计本季度货柜；尚未结束的季度为截至当前台账的累计数据。")
     for name, a, b in zip(stages,[arrival,discharge,pickup],[discharge,pickup,delivery]):
         x[name] = (b-a).dt.total_seconds()/86400
     complete = x.loc[x[stages].ge(0).all(axis=1)].copy()
@@ -88,7 +96,7 @@ def show_postport_diagnosis(period):
         st.info("当前筛选无有效港后送仓记录。")
         return
     benchmark = st.number_input("港后送仓目标（天，分析假设）",min_value=0.0,value=5.0,step=0.5,key="postport_diagnosis_target")
-    st.markdown("### 核心结论 · 美国大盘拖累归因")
+    st.markdown(f"### {quarter} 核心结论 · 美国大盘拖累归因")
     total = len(x)
     overall = x["港后送仓天数"].mean()
     attribution = x.groupby("区域")["港后送仓天数"].agg(柜量="count",平均天数="mean")
