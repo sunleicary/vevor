@@ -206,17 +206,17 @@ div[class*="st-key-overview_metric_"] button p strong {font-size:28px!important;
 [data-testid="stMain"] [class*="st-key-overview_metric_"] button:not(:disabled):hover,[data-testid="stMain"] [class*="st-key-overview_todo_row_"] button:not(:disabled):hover {filter:brightness(.96);box-shadow:0 2px 5px #00000012!important}
 [data-testid="stMain"] [class*="st-key-overview_metric_"] button:focus-visible,[data-testid="stMain"] [class*="st-key-overview_todo_row_"] button:focus-visible {outline:2px solid #2563eb!important;outline-offset:2px}
 
-/* US one-screen dashboard only */
-[data-testid="stMain"] .st-key-us_compact_workbench [data-testid="stVerticalBlock"] {gap:6px!important}
-[data-testid="stMain"] .st-key-us_compact_workbench h3,[data-testid="stMain"] .st-key-us_compact_workbench h4 {padding:2px 0!important;margin:0!important;font-size:18px!important}
-[data-testid="stMain"] .st-key-us_compact_workbench [class*="st-key-overview_metric_"] button {min-height:76px!important;padding:6px 8px!important}
-[data-testid="stMain"] .st-key-us_compact_workbench [class*="st-key-overview_metric_"] button strong {font-size:23px!important;margin-top:2px!important}
-[data-testid="stMain"] .st-key-us_compact_workbench [class*="st-key-overview_metric_"] button p {font-size:12px!important;line-height:1.25!important}
-[data-testid="stMain"] .st-key-us_compact_workbench [class*="st-key-overview_todo_group_"] {min-height:0!important;padding:5px!important}
-[data-testid="stMain"] .st-key-us_compact_workbench [class*="st-key-overview_todo_group_"] h5 {padding:5px 8px!important;margin:0!important;font-size:14px!important}
-[data-testid="stMain"] .st-key-us_compact_workbench [class*="st-key-overview_todo_row_"] button {min-height:32px!important;padding:3px 8px!important;margin:0!important}
-[data-testid="stMain"] .st-key-us_compact_workbench [class*="st-key-overview_todo_row_"] button strong {font-size:15px!important}
-[data-testid="stMain"] .st-key-us_compact_workbench [data-testid="stCaptionContainer"] p {font-size:11px!important;line-height:1.3!important}
+/* Shared US and non-US one-screen dashboard */
+[data-testid="stMain"] .st-key-compact_workbench [data-testid="stVerticalBlock"] {gap:6px!important}
+[data-testid="stMain"] .st-key-compact_workbench h3,[data-testid="stMain"] .st-key-compact_workbench h4 {padding:2px 0!important;margin:0!important;font-size:18px!important}
+[data-testid="stMain"] .st-key-compact_workbench [class*="st-key-overview_metric_"] button {min-height:76px!important;padding:6px 8px!important}
+[data-testid="stMain"] .st-key-compact_workbench [class*="st-key-overview_metric_"] button strong {font-size:23px!important;margin-top:2px!important}
+[data-testid="stMain"] .st-key-compact_workbench [class*="st-key-overview_metric_"] button p {font-size:12px!important;line-height:1.25!important}
+[data-testid="stMain"] .st-key-compact_workbench [class*="st-key-overview_todo_group_"] {min-height:0!important;padding:5px!important}
+[data-testid="stMain"] .st-key-compact_workbench [class*="st-key-overview_todo_group_"] h5 {padding:5px 8px!important;margin:0!important;font-size:14px!important}
+[data-testid="stMain"] .st-key-compact_workbench [class*="st-key-overview_todo_row_"] button {min-height:32px!important;padding:3px 8px!important;margin:0!important}
+[data-testid="stMain"] .st-key-compact_workbench [class*="st-key-overview_todo_row_"] button strong {font-size:15px!important}
+[data-testid="stMain"] .st-key-compact_workbench [data-testid="stCaptionContainer"] p {font-size:11px!important;line-height:1.3!important}
 </style>'''
 
 def _numbered_display(renderer):
