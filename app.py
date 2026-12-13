@@ -65,8 +65,9 @@ show_intelligent_lfd = intelligent_operations.show_intelligent_lfd
 show_ai_fee_review = intelligent_operations.show_ai_fee_review
 show_supplier_pickup_performance = intelligent_operations.show_supplier_pickup_performance
 
-APP_VERSION = "6.4.2"
-APP_NAME = "VevorGTMS"
+APP_VERSION = "7.0.0"
+APP_RELEASE_THEME = "从分析型系统向应用系统升级"
+APP_NAME = "VevorTms"
 st.set_page_config(page_title=f"司顺国际物流港后运营工作台 · {APP_NAME} {APP_VERSION}", page_icon="🚢", layout="wide")
 apply_theme()
 
@@ -151,7 +152,7 @@ def render_sidebar_account():
         if st.button("退出登录", key="logout_user", icon=":material/logout:", use_container_width=True):
             st.session_state.clear()
             st.rerun()
-        st.markdown(f'<div class="gtms-version"><span>Version {escape(str(APP_VERSION))}</span><span title="当前配置的数据库类型（非实时健康检查）"><i></i>{backend}</span></div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="gtms-version"><span>Version {escape(str(APP_VERSION))} · 基线版本</span><span title="当前配置的数据库类型（非实时健康检查）"><i></i>{backend}</span></div>', unsafe_allow_html=True)
 
 with st.sidebar:
     st.markdown('<div class="vevor-sidebar-logo">VEVOR® <b class="gtms-brand-suffix">GTMS</b><span>全球运输管理系统</span></div>', unsafe_allow_html=True)
