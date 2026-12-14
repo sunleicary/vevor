@@ -18,7 +18,11 @@ from theme import apply_theme
 import auth
 # Streamlit may retain imported modules across source updates.
 if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-15" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
-    reload(auth)
+    try:
+        reload(auth)
+    except ImportError:
+        st.error("权限模块更新尚未完成，请通过 Manage app → Reboot app 重启服务。")
+        st.stop()
 from auth import login_gate, manage_users, change_own_password, manage_roles, permitted_modules, is_admin
 from database_backup import show_database_backup
 from database_status import show_database_status
