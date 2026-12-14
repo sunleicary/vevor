@@ -17,7 +17,7 @@ from global_overview import show_global_overview, is_us_country
 from theme import apply_theme
 import auth
 # Streamlit may retain imported modules across source updates.
-if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-17" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
+if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-18" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
     try:
         reload(auth)
     except ImportError:
@@ -167,11 +167,12 @@ with st.sidebar:
     gpa_page = "萨凡纳港口海柜状态查询"
     hou_page = "休斯顿港口海柜查询"
     schedule_page = "萨凡纳船舶到港计划"
-    requested_port = {"sav-week": gpa_page, "sav-schedule": schedule_page, "sav": gpa_page, "hou": hou_page}.get(st.query_params.get("port"))
+    hou_visits = "休斯顿港口船舶访问计划"
+    requested_port = {"hou-visits": hou_visits, "sav-week": gpa_page, "sav-schedule": schedule_page, "sav": gpa_page, "hou": hou_page}.get(st.query_params.get("port"))
     if requested_port and requested_port in allowed_modules:
         st.session_state["gtms_active_module"] = requested_port
-    elif requested_port == schedule_page:
-        st.warning("当前角色未获萨凡纳船舶到港计划权限，请管理员在角色管理中核对授权。")
+    elif requested_port in (schedule_page, hou_visits):
+        st.warning(f"当前角色未获{requested_port}权限，请管理员在角色管理中核对授权。")
     visible_domains = [domain for domain in navigation if any(item in allowed_modules for item in navigation[domain])]
     # Tree navigation: expand/collapse first-level groups and click child pages.
     short_labels = {
@@ -210,7 +211,7 @@ with st.sidebar:
                     use_container_width=True,
                     type="primary" if active else "secondary",
                 ):
-                    if st.query_params.get("port") in ("sav", "hou", "sav-schedule", "sav-week"):
+                    if st.query_params.get("port") in ("sav", "hou", "sav-schedule", "sav-week", "hou-visits"):
                         del st.query_params["port"]
                     st.session_state["gtms_active_module"] = item
                     st.rerun()
@@ -273,6 +274,12 @@ if module == schedule_page:
         reload(savannah_gpa)
     savannah_gpa.show_schedule(is_admin(user))
     st.stop()
+if module == hou_visits:
+    import houston_evp
+    if not hasattr(houston_evp, "show_visits"):
+        reload(houston_evp)
+    houston_evp.show_visits(is_admin(user))
+    st.stop()
 if module == hou_page:
     from houston_evp import show
     show(is_admin(user))
@@ -313,6 +320,7 @@ def show_help_center(user, allowed_modules):
         ("智能LFD预警-非美国", "港后LFD智能预警管理-非美国", "操作与美国相同，按目的仓国家汇总。当前统一按美东日期判断风险；需核实当地码头最新LFD。"),
         ("港后拖车商DO分配", "港后拖车商DO分配", "进入DO分配页面，核对排柜单号、区域及供应商，按页面提供的操作完成分配；提交前检查对象是否正确。"),
         ("萨凡纳船舶到港计划", "萨凡纳船舶到港计划", "查询 GPA 未来 28 天船期，按船名、航次和码头筛选并查看截收时间。"),
+        ("休斯顿港口船舶访问计划", "休斯顿港口船舶访问计划", "查看 EVP 船期、活跃船舶、泊位与航司截收时间。"),
         ("休斯顿港口海柜查询", "休斯顿港口海柜查询", "输入单个柜号查询 Port Houston 的码头状态、限制及时间记录。"),
         ("萨凡纳港口海柜状态查询", "萨凡纳港口海柜状态查询", "输入 1–50 个柜号查询 GPA 可提状态，或查看已有缓存。所有用户每小时共享一次港口查询。"),
         ("货柜详细信息查询", "货柜详细信息查询", "通过页面查询条件定位货柜，核对排柜单号及箱号，查看运输节点及时间记录。排柜单号为业务唯一标识。"),
