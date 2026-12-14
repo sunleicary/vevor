@@ -17,7 +17,7 @@ from global_overview import show_global_overview, is_us_country
 from theme import apply_theme
 import auth
 # Streamlit may retain imported modules across source updates.
-if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-14" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
+if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-15" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
     reload(auth)
 from auth import login_gate, manage_users, change_own_password, manage_roles, permitted_modules, is_admin
 from database_backup import show_database_backup
@@ -250,6 +250,12 @@ if module not in allowed_modules:
     st.error("当前账号无权访问此模块。")
     st.stop()
 
+
+import system_usage
+system_usage.record(user, module, APP_NAME)
+if module == "系统使用情况分析":
+    system_usage.show(user, APP_NAME)
+    st.stop()
 
 def show_help_center(user, allowed_modules):
     st.title("帮助中心（系统使用指南）")
