@@ -11,11 +11,6 @@ from houston_evp import fetch, LookupFailure
 
 BASE = "https://api.gaports.com"
 ET = ZoneInfo("America/New_York")
-FIELDS = ("containerNbr", "lineStatus", "customsStatus", "available", "hasOtherHolds",
-          "facilityId", "vessel", "lineId", "discharged", "ingate", "outgate", "eta",
-          "dwell", "sizeTypeHeight", "locType")
-
-
 def numbers(text):
     ids = list(dict.fromkeys(re.split(r"[,，;；\s]+", text.strip().upper())))
     if len(ids) > 50 or not all(re.fullmatch("[A-Z]{4}[0-9]{7}", i) for i in ids):
@@ -98,28 +93,83 @@ def activity(ids, bearer):
                 not isinstance(e, dict) or not isinstance(e.get("eventType"), str)
                 or not isinstance(e.get("eventTime"), str) for e in events):
             raise LookupFailure("GPA 历史事件格式异常。")
-        visit = {k: row.get(k) for k in ("terminal", "inVesselName", "lineId", "inTime",
-                                         "outTime", "outCarrierMode", "category")}
-        visit["events"] = sorted([{"eventTime": e["eventTime"], "eventType": e["eventType"]}
-                                  for e in events], key=lambda e: e["eventTime"])
-        visits[row["containerNbr"]].append(visit)
+        visits[row["containerNbr"]].append(dict(row, events=sorted(events, key=lambda e: e["eventTime"])))
     return {n: {"visits": v} for n, v in visits.items()}
+
+
+GROUPS = {
+    "放行与限制": "available 可提状态 lineStatus 航司放行 customsStatus 海关放行 hasOtherHolds 其他扣留 inbondStatus 保税转运状态",
+    "货柜与单证": "containerNbr 柜号 category 业务类型 lineId 航司 billOfLadings 提单号 bookingNbr 订舱号 sizeTypeHeight 尺寸及箱型 iso ISO箱型 freightKind 装载状态 grossWtInLb 毛重（磅） tempInFarenheit 温度（°F） reefer 冷藏柜 hazardous 危险品",
+    "港口与运输": "facilityId 码头 terminal 码头代码 locType 位置类型 railRoad 铁路公司 vessel 船名 portOfLoad 装货港 portOfDischarge 卸货港 dwell 停留天数",
+    "作业时间": "eta 预计到港 discharged 卸船 ingate 进闸 outgate 出闸 inTime 进场 outTime 出场",
+    "进场运输": "inCarrierMode 运输方式 inCarrierId 运输工具编号 inVesselName 船名 inCarrierETA 预计到达 inCarrierATA 实际到达 inCarrierETD 预计离开 inCarrierATD 实际离开",
+    "出场运输": "outCarrierMode 运输方式 outCarrierId 运输工具编号 outVesselName 船名 outCarrierETA 预计到达 outCarrierATA 实际到达 outCarrierETD 预计离开 outCarrierATD 实际离开",
+}
+CODES = {"RELEASED": "已放行", "HOLD": "扣留", "RAIL": "铁路", "TRAIN": "火车",
+         "TRUCK": "卡车", "VESSEL": "船舶", "IMPRT": "进口", "EXPRT": "出口",
+         "FCL": "整箱", "MTY": "空箱"}
+
+
+def display(v):
+    if v is None or v == "" or v == [] or v == {}:
+        return "—"
+    if isinstance(v, bool):
+        return "是" if v else "否"
+    if isinstance(v, list):
+        return "、".join(display(x) for x in v)
+    if isinstance(v, dict):
+        return " / ".join(f"{k}：{display(x)}" for k, x in v.items())
+    return f"{CODES[v]} ({v})" if v in CODES else str(v)
+
+
+def details(st, record):
+    extra = dict(record)
+    for title, labels in GROUPS.items():
+        parts = labels.split()
+        fields = [(label, display(extra.pop(key))) for key, label in zip(parts[::2], parts[1::2])
+                  if key in extra]
+        if fields:
+            st.markdown(f"**{title}**")
+            cols = st.columns(3)
+            for i, (label, val) in enumerate(fields):
+                cols[i % 3].caption(label)
+                cols[i % 3].text(val)
+    if extra:
+        st.markdown("**其他港口字段**")
+        st.table([{"字段": k, "内容": display(v)} for k, v in extra.items()])
 
 
 def show_history(st, row):
     if row.get("history_error"):
-        st.warning("可提状态未匹配，历史查询未完成。" + row["history_error"])
+        st.warning("历史查询未完成。" + row["history_error"])
         return
-    st.caption("当前可提状态未匹配。以下为 GPA 历史记录，请核对航次时间，不能据此判断 ATL 场站当前是否可提。")
-    for v in sorted(row["visits"], key=lambda v: v["inTime"] or "", reverse=True):
-        st.table([{"码头": v["terminal"], "类别": v["category"], "船名": v["inVesselName"],
-                   "航司": v["lineId"], "进场": v["inTime"], "出场": v["outTime"],
-                   "出场方式": v["outCarrierMode"]}])
-        if v["events"]:
+    if not row["visits"]:
+        st.info("两个接口均未匹配，无法判断该柜当前位置。")
+        return
+    st.caption("GPA 历史记录仅反映港口作业，无法判断 ATL 铁路场站当前是否可提。")
+    for i, v in enumerate(sorted(row["visits"], key=lambda v: str(v.get("inTime") or ""), reverse=True), 1):
+        st.subheader(f"第 {i} 次记录 · 进场 {display(v.get('inTime'))} · 出场 {display(v.get('outTime'))}")
+        events = sorted(v["events"], key=lambda e: e["eventTime"])
+        if events:
             st.table([{"事件时间": e["eventTime"], "动态": EVENTS.get(e["eventType"], "其他"),
-                       "事件代码": e["eventType"]} for e in v["events"]])
+                       "事件代码": e["eventType"], **({"补充信息": display({k:x for k,x in e.items()
+                       if k not in ("eventTime","eventType")})} if len(e)>2 else {})} for e in events])
         else:
             st.caption("该次进出场未返回事件明细。")
+        details(st, {k:x for k,x in v.items() if k != "events"})
+
+
+def overview(n, row):
+    status = describe(row) if row else "未匹配"
+    visits = row.get("visits", [])
+    v = max(visits, key=lambda x: str(x.get("inTime") or ""), default=row)
+    latest = max(v.get("events", []), key=lambda e: e["eventTime"], default={})
+    code = latest.get("eventType")
+    return {"柜号": n, "查询结果": status, "码头": display(v.get("terminal") or v.get("facilityId")),
+            "航司": display(v.get("lineId")), "航司放行": display(row.get("lineStatus")),
+            "海关放行": display(row.get("customsStatus")), "出场方式": display(v.get("outCarrierMode")),
+            "出场时间": display(v.get("outTime") or v.get("outgate")),
+            "最近历史事件": EVENTS.get(code, code or "—"), "事件时间": display(latest.get("eventTime"))}
 
 
 def request_units(ids, bearer):
@@ -143,7 +193,7 @@ def request_units(ids, bearer):
             raise LookupFailure("未收到有效的可提状态，已保留原缓存。")
         if n in found:
             raise LookupFailure("港口返回重复柜号，请联系 GPA 核对。")
-        found[n] = {key: row.get(key) for key in FIELDS}
+        found[n] = row
     missing = [n for n in ids if n not in found]
     if missing:
         try:
@@ -244,29 +294,30 @@ def show(admin):
         _, data = cached(ids)
         if not refresh:
             st.warning("以下为历史快照，请核对采集时间。")
+        st.caption("时间按 GPA 原值展示，查询时间为美国东部时间。— 表示无值。旧缓存仅含此前保存的字段。")
+        if len(ids) > 1:
+            st.subheader("批量查询总览")
+            st.dataframe([overview(n, data[n][0] or {}) if n in data else
+                          {"柜号": n, "查询结果": "暂无缓存"} for n in ids],
+                         hide_index=True, use_container_width=True)
+            st.caption("展开下方柜号查看全部字段及历史事件。")
         for n in ids:
             if n not in data:
                 st.info(n + " · 暂无缓存")
                 continue
             row, checked = data[n]
-            with st.container(border=True):
-                st.subheader(n + " · " + (describe(row) if row else "旧缓存未匹配，请重新查询港口状态"))
+            label = describe(row) if row else "旧缓存未匹配，请重新查询港口状态"
+            with st.expander(n + " · " + label, expanded=len(ids)==1):
                 st.caption(("本次查询" if refresh else "缓存") + " · " + checked.astimezone(ET).strftime("%Y-%m-%d %H:%M:%S %Z"))
                 if not row:
                     continue
                 if "visits" in row or "history_error" in row:
                     show_history(st, row)
-                    continue
-                def value(k):
-                    return "未返回" if row.get(k) in (None, "") else str(row[k])
-                x,y,z = st.columns(3)
-                x.metric("航司释放", value("lineStatus"))
-                y.metric("海关释放", value("customsStatus"))
-                z.metric("其他限制", {True:"有",False:"无"}.get(row.get("hasOtherHolds"), "未知"))
-                st.table([{"码头":value("facilityId"),"航司":value("lineId"),"船名":value("vessel"),
-                           "柜型":value("sizeTypeHeight"),"停留天数":value("dwell")}])
-                st.table([{"ETA":value("eta"),"卸船":value("discharged"),"进场":value("ingate"),
-                           "出场":value("outgate")}])
+                else:
+                    details(st, row)
+                if admin:
+                    st.caption("管理员核对 · 港口数据字段")
+                    st.json(row, expanded=False)
     except LookupFailure as exc:
         st.warning(str(exc))
     except Exception:
