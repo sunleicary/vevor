@@ -17,7 +17,7 @@ from global_overview import show_global_overview, is_us_country
 from theme import apply_theme
 import auth
 # Streamlit may retain imported modules across source updates.
-if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-15" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
+if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-16" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
     try:
         reload(auth)
     except ImportError:
@@ -164,6 +164,9 @@ with st.sidebar:
     navigation = auth.navigation_for(user)
     allowed_modules = permitted_modules(user)
 
+    gpa_page = "萨凡纳港口海柜状态查询"
+    if gpa_page in allowed_modules and st.query_params.get("port") == "sav":
+        st.session_state["gtms_active_module"] = gpa_page
     visible_domains = [domain for domain in navigation if any(item in allowed_modules for item in navigation[domain])]
     # Tree navigation: expand/collapse first-level groups and click child pages.
     short_labels = {
@@ -202,6 +205,9 @@ with st.sidebar:
                     use_container_width=True,
                     type="primary" if active else "secondary",
                 ):
+                    st.session_state.pop("twin_view", None)
+                    if st.query_params.get("port") == "sav":
+                        del st.query_params["port"]
                     st.session_state["gtms_active_module"] = item
                     st.rerun()
 
@@ -241,6 +247,18 @@ with st.sidebar:
             workbench_views.pop("港后供应商KPI考核")
         view = "运营总览"
         page = workbench_views[view]
+    if "港后运营工作台-美国" in allowed_modules:
+        with st.expander("美国港后物流数字孪生中心", expanded=bool(st.session_state.get("twin_view"))):
+            from digital_twin import VIEWS as twin_views
+            for twin_view in twin_views:
+                if st.button(twin_view, key="twin_nav_"+twin_view, use_container_width=True):
+                    st.session_state["gtms_active_module"] = "港后运营工作台-美国"
+                    if st.query_params.get("port") == "sav":
+                        del st.query_params["port"]
+                    st.session_state["twin_view"] = twin_view
+                    st.rerun()
+        if module == "港后运营工作台-美国" and st.session_state.get("twin_view") in twin_views:
+            page = st.session_state["twin_view"]
     render_sidebar_account()
 
 # Pages without a migrated backend are visible as planned modules, not fake data forms.
@@ -257,6 +275,10 @@ if module not in allowed_modules:
 
 import system_usage
 system_usage.record(user, module, APP_NAME)
+if module == gpa_page:
+    from savannah_gpa import show
+    show(is_admin(user))
+    st.stop()
 if module == "系统使用情况分析":
     system_usage.show(user, APP_NAME)
     st.stop()
@@ -286,6 +308,7 @@ def show_help_center(user, allowed_modules):
         ("智能LFD预警-美国", "港后LFD智能预警管理", "查看超期、今日到期、未来1–3天及缺少LFD四类风险；按区域、拖车商及风险等级筛选，核实ETA、ATA、卸柜、提箱和LFD，导出CSV或复制催办文案发送。"),
         ("智能LFD预警-非美国", "港后LFD智能预警管理-非美国", "操作与美国相同，按目的仓国家汇总。当前统一按美东日期判断风险；需核实当地码头最新LFD。"),
         ("港后拖车商DO分配", "港后拖车商DO分配", "进入DO分配页面，核对排柜单号、区域及供应商，按页面提供的操作完成分配；提交前检查对象是否正确。"),
+        ("萨凡纳港口海柜状态查询", "萨凡纳港口海柜状态查询", "输入 1–50 个柜号查询 GPA 可提状态，或查看已有缓存。所有用户每小时共享一次港口查询。"),
         ("货柜详细信息查询", "货柜详细信息查询", "通过页面查询条件定位货柜，核对排柜单号及箱号，查看运输节点及时间记录。排柜单号为业务唯一标识。"),
         ("美国港后供应商计划与执行管理", "美国港后供应商计划与执行管理", "维护或导入年度区域分配计划及产能，选择月份区间比较计划占比、实际占比和差额；各区域计划占比合计应为100%。"),
         ("港后供应商绩效管理", "港后供应商绩效管理", "选择统计周期及供应商，查看提柜及时率、送仓准时率、送仓时效、提空及时率和还柜及时率；核对有效样本与无责剔除口径。"),
@@ -537,6 +560,10 @@ if "目的港预计卸柜时间" not in df.columns:
 if "ETA（计算）" not in df and "ETA(计算)" not in df:
     st.warning("数据库尚未保存ETA（计算），请重新上传完整源表启用第三级日期兜底。")
 df["统计日期_dt"] = df["ETA日期_dt"].fillna(pd.to_datetime(df["目的港预计卸柜时间"], errors="coerce", format="mixed")).fillna(pd.to_datetime(df.get("ETA（计算）", df.get("ETA(计算)", pd.Series("", index=df.index))), errors="coerce", format="mixed"))
+if module == "港后运营工作台-美国" and st.session_state.get("twin_view") == page:
+    from digital_twin import show as show_digital_twin
+    show_digital_twin(df.loc[df["目的仓国家"].map(is_us_country)].copy(), page)
+    st.stop()
 # Container detail is a global historical lookup, independent of report filters.
 if page == "货柜详情":
     q = df.copy()
@@ -553,6 +580,12 @@ if page == "货柜详情":
     q.loc[lfd.notna() & pickup.notna() & (pickup.dt.normalize() <= lfd.dt.normalize()), "风险"] = "已按LFD提箱"
     q["柜号显示"] = q["箱号"].replace("", pd.NA).fillna(q["排柜单号"])
     
+    if module == "货柜详细信息查询":
+        import container_detail
+        if getattr(container_detail, "DETAIL_SCHEMA_VERSION", 0) != 6:
+            reload(container_detail)
+        container_detail.show_container_detail(q, context=module, unified=True)
+        st.stop()
     detail_all = q
 if page in ("🧠 智能运营中心｜LFD预警与催办", "🧠 智能运营中心｜LFD预警与催办-非美国"):
     import intelligent_operations
@@ -693,7 +726,7 @@ if page == "货柜详情":
             default_rows = default_rows.loc[default_rows["ETA日期_dt" if workbench_filter else "统计日期_dt"].dt.date.between(*eta_range)]
             period_label = f"{eta_range[0]:%Y/%m/%d} – {eta_range[1]:%Y/%m/%d}"
     import container_detail
-    if getattr(container_detail, "DETAIL_SCHEMA_VERSION", 0) != 4:
+    if getattr(container_detail, "DETAIL_SCHEMA_VERSION", 0) != 6:
         reload(container_detail)
     container_detail.show_container_detail(detail_all, default_rows=default_rows, period_label=period_label, context=module)
     st.stop()
