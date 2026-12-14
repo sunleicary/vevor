@@ -8,7 +8,7 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.error import HTTPError
 
 TOKEN = "https://auth-v1.america.naviscloudops.com/auth/realms/phaprod/protocol/openid-connect/token"
-UNITS = "https://api.america.naviscloudops.com/v3/evp/inventory/units/"
+UNITS = "https://api.america.naviscloudops.com/v3/evp/inventory/units"
 CT = ZoneInfo("America/Chicago")
 FIELDS = ("unitId,category,line,transitState,stopFlags.stoppedRoad,impediments.impedimentRoad,"
           "timestamps.timeIn,timestamps.timeOut,ufvFlex.flexDate02,ufvBilling.lineLastFreeDay,"
@@ -213,7 +213,7 @@ def summary(row):
 def show(admin):
     import streamlit as st
     with st.container(border=True):
-        st.subheader("休斯顿港 · 实时查柜")
+        st.subheader("休斯顿港口海柜查询")
         st.caption("Port Houston EVP ｜ 仅查本公司业务柜号。按柜号直查港口，不受台账筛选影响。")
         credentials = _configure(st, admin)
         if not credentials:
