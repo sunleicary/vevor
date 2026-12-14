@@ -74,6 +74,54 @@ def token(credentials):
     return value
 
 
+EVENTS = {
+    "UNIT_DISCH": "卸船", "UNIT_LOAD": "装载", "UNIT_UNDO_DISCH": "撤销卸船",
+    "UNIT_UNDO_LOAD": "撤销装载", "UNIT_IN_VESSEL": "船舶进场事件",
+    "UNIT_OUT_VESSEL": "船舶出场事件", "UNIT_IN_GATE": "进闸", "UNIT_OUT_GATE": "出闸",
+    "RAILINTIN": "铁路交接入场", "RAILINTOUT": "铁路交接出场",
+    "UNIT_CTR_AVAILABLE": "转为可提", "UNIT_CTR_NOT_AVAILABLE": "转为不可提",
+}
+
+
+def activity(ids, bearer):
+    req = Request(BASE + "/container-activity",
+                  data=json.dumps({"containerNbrs": ids, "eventTypeIds": list(EVENTS)}).encode(),
+                  headers={"Authorization": "Bearer " + bearer, "Content-Type": "application/json",
+                           "Accept": "application/json"})
+    rows = fetch(req, "GPA 历史动态查询", allow_list=True)
+    visits = {n: [] for n in ids}
+    for row in ([rows] if isinstance(rows, dict) else rows):
+        if not isinstance(row, dict) or row.get("containerNbr") not in ids:
+            raise LookupFailure("历史动态返回的柜号与请求不符。")
+        events = row.get("events")
+        if not isinstance(events, list) or any(
+                not isinstance(e, dict) or not isinstance(e.get("eventType"), str)
+                or not isinstance(e.get("eventTime"), str) for e in events):
+            raise LookupFailure("GPA 历史事件格式异常。")
+        visit = {k: row.get(k) for k in ("terminal", "inVesselName", "lineId", "inTime",
+                                         "outTime", "outCarrierMode", "category")}
+        visit["events"] = sorted([{"eventTime": e["eventTime"], "eventType": e["eventType"]}
+                                  for e in events], key=lambda e: e["eventTime"])
+        visits[row["containerNbr"]].append(visit)
+    return {n: {"visits": v} for n, v in visits.items()}
+
+
+def show_history(st, row):
+    if row.get("history_error"):
+        st.warning("可提状态未匹配，历史查询未完成。" + row["history_error"])
+        return
+    st.caption("当前可提状态未匹配。以下为 GPA 历史记录，请核对航次时间，不能据此判断 ATL 场站当前是否可提。")
+    for v in sorted(row["visits"], key=lambda v: v["inTime"] or "", reverse=True):
+        st.table([{"码头": v["terminal"], "类别": v["category"], "船名": v["inVesselName"],
+                   "航司": v["lineId"], "进场": v["inTime"], "出场": v["outTime"],
+                   "出场方式": v["outCarrierMode"]}])
+        if v["events"]:
+            st.table([{"事件时间": e["eventTime"], "动态": EVENTS.get(e["eventType"], "其他"),
+                       "事件代码": e["eventType"]} for e in v["events"]])
+        else:
+            st.caption("该次进出场未返回事件明细。")
+
+
 def request_units(ids, bearer):
     headers = {"Authorization": "Bearer " + bearer, "Accept": "application/json"}
     if len(ids) == 1:
@@ -96,6 +144,12 @@ def request_units(ids, bearer):
         if n in found:
             raise LookupFailure("港口返回重复柜号，请联系 GPA 核对。")
         found[n] = {key: row.get(key) for key in FIELDS}
+    missing = [n for n in ids if n not in found]
+    if missing:
+        try:
+            found.update(activity(missing, bearer))
+        except LookupFailure as exc:
+            found.update({n: {"history_error": str(exc)} for n in missing})
     with connect(None) as db:
         for n in ids:
             db.execute("""INSERT INTO gtms_gpa_cache(number,payload,checked) VALUES(?,?,now())
@@ -113,6 +167,10 @@ def cached(ids):
 
 
 def describe(row):
+    if row.get("history_error"):
+        return "历史查询失败"
+    if "visits" in row:
+        return "已查到历史动态" if row["visits"] else "可提状态及历史动态均未匹配"
     if row.get("outgate"):
         return "已出场"
     if row.get("available") is False:
@@ -167,7 +225,7 @@ def show(admin):
             st.info("本轮仅查缓存，下次可请求港口时间 " + after.astimezone(ET).strftime("%m/%d %H:%M:%S %Z"))
         with st.form("sav_query"):
             raw = st.text_area("柜号", placeholder="输入一个或多个柜号，用换行、空格或逗号分隔", height=90)
-            st.caption("仅限本公司业务。所有用户共享每小时一次港口查询，最多 50 柜。失败也保留冷却时间。")
+            st.caption("仅限本公司业务。可提状态未匹配的柜号将自动批量补查历史动态。所有用户共享每小时一次港口查询，最多 50 柜。失败也保留冷却时间。")
             refresh = st.form_submit_button("查询港口状态", type="primary", disabled=bool(after or not creds))
             read = st.form_submit_button("仅查缓存")
         if not (refresh or read):
@@ -177,7 +235,12 @@ def show(admin):
             raise LookupFailure("已进入限流时段，请点击仅查缓存。")
         if refresh:
             with st.spinner("正在请求 GPA…"):
-                request_units(ids, token(creds))
+                results = request_units(ids, token(creds))
+                errors = sum("history_error" in r for r in results.values())
+                history = sum(bool(r.get("visits")) for r in results.values())
+                empty = sum(r.get("visits") == [] for r in results.values())
+                current = len(ids) - errors - history - empty
+                st.info(f"共 {len(ids)} 柜 · 可提接口匹配 {current} · 历史匹配 {history} · 均未匹配 {empty} · 历史查询失败 {errors}")
         _, data = cached(ids)
         if not refresh:
             st.warning("以下为历史快照，请核对采集时间。")
@@ -187,9 +250,12 @@ def show(admin):
                 continue
             row, checked = data[n]
             with st.container(border=True):
-                st.subheader(n + " · " + (describe(row) if row else "港口未返回该柜"))
+                st.subheader(n + " · " + (describe(row) if row else "旧缓存未匹配，请重新查询港口状态"))
                 st.caption(("本次查询" if refresh else "缓存") + " · " + checked.astimezone(ET).strftime("%Y-%m-%d %H:%M:%S %Z"))
                 if not row:
+                    continue
+                if "visits" in row or "history_error" in row:
+                    show_history(st, row)
                     continue
                 def value(k):
                     return "未返回" if row.get(k) in (None, "") else str(row[k])
