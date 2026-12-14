@@ -458,12 +458,49 @@ def vessel_table(rows):
     return result
 
 
+def read_schedule():
+    with connect(None) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS gtms_gpa_schedule (
+            id integer PRIMARY KEY CHECK(id=1), checked timestamptz NOT NULL,
+            payload text NOT NULL)""")
+        record = db.execute("SELECT checked,payload FROM gtms_gpa_schedule WHERE id=1").fetchone()
+    if record:
+        return record[0].astimezone(ET), json.loads(record[1])
+
+
+def save_schedule(checked, rows):
+    if not rows:
+        return
+    payload = json.dumps(sanitize(rows), ensure_ascii=False)
+    with connect(None) as db:
+        db.execute("""INSERT INTO gtms_gpa_schedule(id,checked,payload) VALUES(1,?,?)
+            ON CONFLICT(id) DO UPDATE SET checked=excluded.checked,payload=excluded.payload
+            WHERE gtms_gpa_schedule.checked < excluded.checked""", (checked, payload))
+
+
 def show_schedule(admin):
     import streamlit as st
     st.title("萨凡纳船舶到港计划")
-    st.caption("Georgia Ports Authority · 未来 28 天 · 美东时间 ｜ 船期查询不占用每小时一次的进口柜可提查询额度。")
+    st.caption("GPA · 采集时起未来 28 天 · 美东时间 ｜ 优先读取数据库。筛选不调用港口，刷新船期不占用查柜额度。")
+    refresh = st.button("从 GPA 刷新并保存船期", type="primary")
+    try:
+        snapshot = read_schedule()
+    except Exception:
+        st.error("船期数据库读取失败，请检查数据库连接和表权限。")
+        return
     key = "sav_schedule_snapshot"
-    if st.button("查询 / 刷新船期", type="primary"):
+    previous = st.session_state.get(key)
+    if not snapshot and previous and previous[1] and not refresh:
+        try:
+            save_schedule(*previous)
+            snapshot = previous
+            st.session_state.pop(key, None)
+        except Exception:
+            st.error("上次查询结果未能保存，请检查数据库写入权限。")
+            return
+    source = "数据库"
+    if refresh or (not snapshot and not st.session_state.get("sav_schedule_attempted")):
+        st.session_state["sav_schedule_attempted"] = True
         trace = []
         try:
             creds = load_credentials(st)
@@ -471,28 +508,34 @@ def show_schedule(admin):
                 raise LookupFailure("请管理员在萨凡纳港口海柜状态查询页配置 GPA 账号。")
             with st.spinner("正在获取 GPA 船期…"):
                 rows = vessel_schedule(creds, trace)
-            st.session_state[key] = (datetime.now(ET), rows)
+            if rows:
+                checked = datetime.now(ET)
+                try:
+                    save_schedule(checked, rows)
+                    source = "GPA 实时查询 · 已保存到数据库"
+                except Exception:
+                    st.error("已获取船期，但数据库写入失败。以下为本次实时数据，尚未保存。")
+                    source = "GPA 实时查询 · 未保存"
+                    st.session_state[key] = (checked, rows)
+                snapshot = (checked, rows)
+            else:
+                st.warning("GPA 返回空列表，未覆盖数据库。")
         except LookupFailure as exc:
             st.error(str(exc))
         except Exception:
             st.error("未完成船期查询，请检查 GPA 配置和数据库连接。")
-        finally:
-            st.session_state[key + "_trace"] = [info for info, _ in trace]
-            st.session_state[key + "_failed"] = not trace or not trace[-1][0]["结果"].startswith("成功") or len(trace)<2
-    trace = st.session_state.get(key + "_trace", [])
-    if trace:
-        st.caption("最近一次请求诊断 · 筛选不会重新调用港口接口")
-        st.table([{k:str(v) for k,v in info.items() if k not in ("请求柜数","匹配柜数")} for info in trace])
-    if key not in st.session_state:
-        st.info("点击上方按钮直接查询，无需输入柜号或订舱号。")
+        if trace:
+            st.caption("本次请求诊断")
+            st.table([{k:str(v) for k,v in info.items() if k not in ("请求柜数","匹配柜数")} for info, _ in trace])
+        if snapshot and source == "数据库":
+            st.warning("本次未更新，以下为数据库中上次保存的船期。")
+    if not snapshot:
+        st.info("数据库暂无船期，请点击上方按钮重新获取。")
         return
-    checked, rows = st.session_state[key]
-    if st.session_state.get(key + "_failed"):
-        st.warning("刷新未成功，以下为上次查询结果。")
-    st.caption("数据获取时间 " + checked.strftime("%Y-%m-%d %H:%M:%S %Z"))
-    if not rows:
-        st.info("船期接口返回空列表，请向 GPA 核实船期数据范围。")
-        return
+    checked, rows = snapshot
+    st.caption("数据来源 · " + source + " ｜ 采集时间 " + checked.strftime("%Y-%m-%d %H:%M:%S %Z"))
+    if (datetime.now(ET) - checked).total_seconds() >= 86400:
+        st.warning("船期已超过 24 小时，请刷新以核对最新到港安排。")
     a,b = st.columns([2,1])
     q = a.text_input("搜索船名、航次、航线、船公司或劳氏编号").strip().casefold()
     terminals = sorted({v["terminal"] for v in rows if v.get("terminal")})
