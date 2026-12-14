@@ -17,7 +17,7 @@ from global_overview import show_global_overview, is_us_country
 from theme import apply_theme
 import auth
 # Streamlit may retain imported modules across source updates.
-if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-18" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
+if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-19" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
     try:
         reload(auth)
     except ImportError:
