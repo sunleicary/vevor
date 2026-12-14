@@ -24,9 +24,11 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def fetch(request, stage, allow_list=False):
+def fetch(request, stage, allow_list=False, trace=None):
     try:
         with build_opener(NoRedirect).open(request, timeout=15) as response:
+            if trace is not None:
+                trace.append(response.status)
             obj = json.load(response)
         if isinstance(obj, dict) or (allow_list and isinstance(obj, list)):
             return obj
@@ -247,3 +249,148 @@ def show(admin):
             st.text(row["unitId"] + "  ·  " + info.pop("提柜判断"))
             st.table([{"港口字段": k, "返回结果": str(v)} for k, v in info.items()])
         st.caption("航司和海关限制按 Hold 原文识别。未见限制不等于正式放行；可提仍需核实预约。")
+
+
+VISIT_URL = "https://api.america.naviscloudops.com/v3/evp/vessel/vesselvisits"
+PHASES = {"10CREATED":"已计划", "20ARRIVED":"已抵港", "40WORKING":"作业中",
+          "50COMPLETE":"作业完成", "60DEPARTED":"已离港", "70CLOSED":"已关闭",
+          "80CANCELED":"已取消", "90ARCHIVED":"已归档"}
+VISIT_FIELDS = ("visitId vesName vesId visitPhase serviceId serviceName lineId lineName ibVyg obVyg "
+                "eta ata etd atd publishedEta publishedEtd startWork endWork timeDischargeComplete "
+                "timeFirstAvailability cargoCutoff reeferCutoff hazCutoff beginReceive lloydsId "
+                "estDischarge estLoad facility").split()
+
+
+def visit_page(credentials, active, cursor, trace):
+    bearer = _authenticate(*credentials)
+    params = {"operator":"POHA"}
+    if cursor:
+        params["next"] = cursor
+    url = VISIT_URL + ("/active" if active else "") + "?" + urlencode(params)
+    data = fetch(Request(url, headers={"Authorization":"Bearer " + bearer,
+                                      "Accept":"application/json"}), "船期查询", allow_list=True,
+                 trace=trace)
+    rows = data.get("content") if isinstance(data, dict) else data
+    paging = (data.get("paging") or {}) if isinstance(data, dict) else {}
+    if not isinstance(rows, list) or not isinstance(paging, dict):
+        raise LookupFailure("船期响应格式异常，未更新记录。")
+    nxt = paging.get("next")
+    if nxt and (not isinstance(nxt,str) or nxt == cursor):
+        raise LookupFailure("分页标记异常，请重新刷新。")
+    clean = []
+    for row in rows:
+        if not isinstance(row, dict) or not (row.get("visitId") or row.get("vesName")):
+            raise LookupFailure("未识别船舶访问记录，未更新缓存。")
+        v = {k:row.get(k) for k in VISIT_FIELDS}
+        v["facility"] = row.get("facility") or field(row,"scope.facility_id") or "未返回"
+        for key, fields in (("berths","quayId eta ata etd atd"), ("lines","lineId lineInVoyNbr lineOutVoyNbr beginReceive cargoCutoff reeferCutoff hazCutoff")):
+            v[key] = [{k:x.get(k) for k in fields.split()} for x in (row.get(key) or []) if isinstance(x,dict)]
+        clean.append(v)
+    return clean, nxt
+
+
+def visit_cache(mode, snapshot=None):
+    from db_backend import connect
+    with connect(None) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS gtms_hou_vessel_visits(
+            mode text PRIMARY KEY, checked timestamptz NOT NULL, payload text NOT NULL)""")
+        if snapshot:
+            stamp, rows, nxt = snapshot
+            db.execute("""INSERT INTO gtms_hou_vessel_visits(mode,checked,payload) VALUES(?,?,?)
+                ON CONFLICT(mode) DO UPDATE SET checked=excluded.checked,payload=excluded.payload
+                WHERE gtms_hou_vessel_visits.checked < excluded.checked""",
+                (mode,stamp,json.dumps([rows,nxt],ensure_ascii=False)))
+        hit = db.execute("SELECT checked,payload FROM gtms_hou_vessel_visits WHERE mode=?", (mode,)).fetchone()
+    if hit:
+        return (hit[0].astimezone(CT), *json.loads(hit[1]))
+
+
+def visit_summary(v):
+    phase = v.get("visitPhase")
+    return {"预计到港 ETA":local(v.get("eta")), "船名":v.get("vesName"), "进口航次":v.get("ibVyg"),
+            "码头":v.get("facility"), "状态":PHASES.get(phase,phase or "未返回"),
+            "实际到港 ATA":local(v.get("ata")), "预计离港 ETD":local(v.get("etd")),
+            "实际离港 ATD":local(v.get("atd")), "出口航次":v.get("obVyg"),
+            "航司":v.get("lineName") or v.get("lineId"), "航线":v.get("serviceName") or v.get("serviceId"),
+            "泊位":"、".join(str(b["quayId"]) for b in v["berths"] if b.get("quayId")),
+            "访问编号":v.get("visitId"), "劳氏编号":v.get("lloydsId"),
+            "开始作业":local(v.get("startWork")), "卸船完成":local(v.get("timeDischargeComplete")),
+            "结束作业":local(v.get("endWork")), "预计卸载量":v.get("estDischarge"), "预计装载量":v.get("estLoad"),
+            "开始收柜":local(v.get("beginReceive")), "普通截收":local(v.get("cargoCutoff")),
+            "冷柜截收":local(v.get("reeferCutoff")), "危险品截收":local(v.get("hazCutoff"))}
+
+
+def show_visits(admin):
+    import streamlit as st
+    st.title("休斯顿港口船舶访问计划")
+    st.caption("Port Houston EVP · 休斯顿当地时间 · 仅显示账号可访问的记录。")
+    mode = st.radio("船期范围", ["船舶访问计划","当前活跃船舶"], horizontal=True)
+    active = mode == "当前活跃船舶"
+    key = "active" if active else "visits"
+    try:
+        snap = visit_cache(key)
+    except Exception:
+        st.error("船期数据库读取失败，请检查连接和表权限。")
+        return
+    a,b = st.columns(2)
+    refresh = a.button("从港口刷新船期", type="primary")
+    more = b.button("加载下一页", disabled=not (snap and snap[2]))
+    attempt = "hou_checked_" + key
+    credentials = _configure(st, admin)
+    if refresh or more or (not snap and not st.session_state.get(attempt)):
+        st.session_state[attempt] = True
+        if credentials:
+            trace = []
+            try:
+                with st.spinner("正在请求休斯顿港船期…"):
+                    stamp = datetime.now(CT)
+                    page, nxt = visit_page(credentials,active,snap[2] if more else None,trace)
+                st.info(f"船期接口 · HTTP {trace[0]} · 本页返回 {len(page)} 条")
+                if page or more:
+                    records = (snap[1] if more else []) + page
+                    current = (stamp, records, nxt)
+                    try:
+                        snap = visit_cache(key, current)
+                    except Exception:
+                        snap = current
+                        st.warning("数据库写入失败，当前显示未保存的实时结果。")
+                else:
+                    st.warning("港口返回空列表，未覆盖上次保存的船期。")
+            except LookupFailure as exc:
+                st.error(str(exc))
+            except Exception:
+                st.error("船期响应处理失败，请核对接口返回格式。")
+    if not snap:
+        st.info("暂无船期。请确认已在休斯顿港口海柜查询中配置账号，再点击刷新。")
+        return
+    stamp,rows,nxt = snap
+    st.caption(f"最近采集 {stamp:%Y-%m-%d %H:%M:%S %Z} · 筛选仅针对已加载记录。刷新从第一页重新开始。")
+    if nxt:
+        st.info("港口还有后续记录，点击「加载下一页」继续获取。")
+    a,b,c = st.columns([2,1,1])
+    q = a.text_input("搜索船名、航次、航司或访问编号").strip().casefold()
+    ports = b.multiselect("码头",sorted({v["facility"] for v in rows}))
+    stages = c.multiselect("访问状态",sorted({PHASES.get(v["visitPhase"],v["visitPhase"] or "未返回") for v in rows}))
+    pairs = [(visit_summary(v),v) for v in rows if (not ports or v["facility"] in ports)
+             and (not q or q in json.dumps(v,ensure_ascii=False).casefold())]
+    pairs = sorted([p for p in pairs if not stages or p[0]["状态"] in stages], key=lambda p:p[0]["预计到港 ETA"])
+    for col,label,num in zip(st.columns(3),["已加载航次","筛选后航次","作业中"],
+                              [len(rows),len(pairs),sum(v["visitPhase"]=="40WORKING" for _,v in pairs)]):
+        col.metric(label,num)
+    if not pairs:
+        st.info("当前筛选范围内没有匹配航次。")
+        return
+    st.dataframe([r for r,v in pairs],hide_index=True,use_container_width=True)
+    labels = [f"{i+1} · {r['预计到港 ETA']} · {r['船名']} · {r['进口航次']} · {r['码头']}" for i,(r,v) in enumerate(pairs)]
+    chosen = st.selectbox("航次详情",labels)
+    row,v = pairs[labels.index(chosen)]
+    st.table([{"项目":k,"内容":str(x) if x is not None and x!="" else "—"} for k,x in row.items()])
+    if v["berths"]:
+        st.markdown("**泊位安排**")
+        st.table([{"泊位":x["quayId"],"预计靠泊":local(x["eta"]),"实际靠泊":local(x["ata"]),
+                   "预计离泊":local(x["etd"]),"实际离泊":local(x["atd"])} for x in v["berths"]])
+    if v["lines"]:
+        st.markdown("**各航司收柜安排**")
+        st.table([{"航司":x["lineId"],"进口航次":x["lineInVoyNbr"],"出口航次":x["lineOutVoyNbr"],
+                   "开始收柜":local(x["beginReceive"]),"普通截收":local(x["cargoCutoff"]),
+                   "冷柜截收":local(x["reeferCutoff"]),"危险品截收":local(x["hazCutoff"])} for x in v["lines"]])
