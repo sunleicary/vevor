@@ -18,7 +18,7 @@ LEGACY_ROLES = {"管理员": "系统管理员", "运营人员": "港后运营人
 MENU_SCHEMA_VERSION = "3.2.0-16"
 MODULES = {
     "运营监控": ["全球国际物流运营总览", "港口与铁路到站动态监控中心-美国", "港口与铁路到站动态监控中心-加拿大", "港口与铁路到站动态监控中心-澳洲", "港口与铁路到站动态监控中心-墨西哥", "港口与铁路到站动态监控中心-欧洲与英国", "港后LFD智能预警管理", "港后LFD智能预警管理-非美国"],
-    "港后业务执行": ["港后运营工作台-美国", "港后运营工作台-非美国", "港后拖车商DO分配", "货柜详细信息查询", "萨凡纳港口海柜状态查询", "港后运输协同执行中心", "电子POD签收管理中心"],
+    "港后业务执行": ["港后运营工作台-美国", "港后运营工作台-非美国", "港后拖车商DO分配", "货柜详细信息查询", "萨凡纳港口海柜状态查询", "休斯顿港口海柜查询", "港后运输协同执行中心", "电子POD签收管理中心"],
     "计划与绩效分析": ["美国港后供应商计划与执行管理", "港后供应商绩效管理", "端到端国际物流时效分析"],
     "商务与费用结算": ["拖车行合同管理", "拖车行异常费用管理", "账期与费用结算管理"],
     "基础主数据管理": ["全球国家与业务区域管理", "全球港口与码头管理", "船司管理", "清关行管理", "海外仓主数据管理", "拖车行主数据管理"],
@@ -103,6 +103,12 @@ def ensure_roles():
                 SELECT role, ? FROM gtms_role_permissions WHERE role=? AND module=?
                 ON CONFLICT (role,module) DO NOTHING""",
                 ("萨凡纳港口海柜状态查询", "港后运营人员", "货柜详细信息查询"))
+        if conn.execute("INSERT INTO gtms_menu_migrations(name) VALUES (?) ON CONFLICT DO NOTHING RETURNING name",
+                        ("hou_menu_v1",)).fetchone():
+            conn.execute("""INSERT INTO gtms_role_permissions(role,module)
+                SELECT role, ? FROM gtms_role_permissions WHERE role=? AND module=?
+                ON CONFLICT (role,module) DO NOTHING""",
+                ("休斯顿港口海柜查询", "港后运营人员", "货柜详细信息查询"))
         # Convert legacy roles without losing existing user accounts or password hashes.
         for old, new in LEGACY_ROLES.items():
             conn.execute("UPDATE users SET role=? WHERE role=?", (new, old))
