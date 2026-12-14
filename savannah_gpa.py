@@ -357,8 +357,8 @@ def show(admin):
                         st.success("认证成功，已保存。请在 15 秒后查柜。")
         if not creds:
             st.info("请管理员先配置 GPA 账号。可查询已有缓存。")
-        mode = st.radio("查询方式", ["按柜号查询", "本周海柜历史动态"], index=int(st.query_params.get("port") == "sav-week"), horizontal=True, key="sav_lookup_mode")
-        if mode == "本周海柜历史动态":
+        mode = st.radio("查询方式", ["按柜号查询", "前三个工作日海柜历史动态"], index=int(st.query_params.get("port") == "sav-week"), horizontal=True, key="sav_lookup_mode")
+        if mode == "前三个工作日海柜历史动态":
             show_weekly(st, creds)
             return
         after, _ = cached([])
@@ -573,10 +573,14 @@ def show_schedule(admin):
             st.json(visible[idx])
 
 
-def week_window(now):
-    end = now.astimezone(ET).replace(microsecond=0)
-    start = (end - timedelta(days=end.weekday())).replace(hour=0, minute=0, second=0)
-    return start, end
+def previous_workdays(now):
+    cursor = now.astimezone(ET).replace(hour=0, minute=0, second=0, microsecond=0)
+    days = []
+    while len(days) < 3:
+        cursor -= timedelta(days=1)
+        if cursor.weekday() < 5:
+            days.append(cursor)
+    return days[::-1]
 
 
 def weekly_activity(creds, start, end, trace):
@@ -587,7 +591,7 @@ def weekly_activity(creds, start, end, trace):
     request = Request(BASE + "/container-activity", data=json.dumps(payload).encode(),
                       headers={"Authorization": "Bearer " + bearer, "Content-Type": "application/json",
                                "Accept": "application/json"})
-    rows = fetch(request, "GPA 本周历史动态", allow_list=True, trace=trace)
+    rows = fetch(request, "GPA 前三个工作日历史动态", allow_list=True, trace=trace)
     if isinstance(rows, dict) and "containerNbr" in rows:
         rows = [rows]
     if not isinstance(rows, list):
@@ -608,30 +612,30 @@ def weekly_activity(creds, start, end, trace):
             except (TypeError, ValueError):
                 raise LookupFailure("无法解析历史事件时间，未更新数据库。") from None
             stamp = stamp.astimezone(ET) if stamp.tzinfo else stamp.replace(tzinfo=ET)
-            if start <= stamp <= end:
+            if start <= stamp < end and stamp.weekday() < 5:
                 events.append({"eventTime": stamp.strftime("%Y-%m-%d %H:%M:%S %Z"),
                                "eventType": e["eventType"]})
         if events:
             visit = {k: row.get(k) for k in ("containerNbr", "terminal", "lineId", "category",
                      "inVesselName", "outCarrierMode", "inTime", "outTime", "sizeTypeHeight")}
             visits.append(dict(visit, events=events))
-    info.update(结果="成功" if visits else "成功，本周无匹配事件",
+    info.update(结果="成功" if visits else "成功，前三个工作日无匹配事件",
                 匹配柜数=len({v["containerNbr"] for v in visits}),
-                本周事件数=sum(len(v["events"]) for v in visits))
+                前三个工作日事件数=sum(len(v["events"]) for v in visits))
     return visits
 
 
 def week_cache(start, end=None, visits=None):
     with connect(None) as db:
-        db.execute("""CREATE TABLE IF NOT EXISTS gtms_gpa_weekly_activity (
-            week_start date PRIMARY KEY, checked timestamptz NOT NULL, payload text NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS gtms_gpa_three_day_activity (
+            window_start date PRIMARY KEY, checked timestamptz NOT NULL, payload text NOT NULL)""")
         if visits:
-            db.execute("""INSERT INTO gtms_gpa_weekly_activity(week_start,checked,payload)
-                VALUES(?,?,?) ON CONFLICT(week_start) DO UPDATE SET
+            db.execute("""INSERT INTO gtms_gpa_three_day_activity(window_start,checked,payload)
+                VALUES(?,?,?) ON CONFLICT(window_start) DO UPDATE SET
                 checked=excluded.checked,payload=excluded.payload
-                WHERE gtms_gpa_weekly_activity.checked < excluded.checked""",
+                WHERE gtms_gpa_three_day_activity.checked < excluded.checked""",
                 (start.date(), end, json.dumps(visits, ensure_ascii=False)))
-        row = db.execute("SELECT checked,payload FROM gtms_gpa_weekly_activity WHERE week_start=?",
+        row = db.execute("SELECT checked,payload FROM gtms_gpa_three_day_activity WHERE window_start=?",
                          (start.date(),)).fetchone()
     if row:
         return row[0].astimezone(ET), json.loads(row[1])
@@ -651,41 +655,45 @@ def weekly_table(visits):
 
 
 def show_weekly(st, creds):
-    start, end = week_window(datetime.now(ET))
-    st.subheader("本周海柜历史动态")
-    st.caption(f"美东时间 {start:%Y-%m-%d %H:%M} 至 {end:%Y-%m-%d %H:%M} · GPA 账号可见范围 · 仅查询历史事件，不占用查柜额度。")
-    refresh = st.button("从 GPA 更新本周动态", type="primary")
+    days = previous_workdays(datetime.now(ET))
+    start, end = days[0], days[-1] + timedelta(days=1)
+    dates = "、".join(d.strftime("%Y-%m-%d") for d in days)
+    st.subheader("前三个工作日海柜历史动态")
+    st.caption(f"美东时间 · {dates} · 不含今天，按周一至周五计算 · GPA 账号可见范围 · 仅查询历史事件，不占用查柜额度。")
+    refresh = st.button("从 GPA 更新前三个工作日动态", type="primary")
     snapshot = week_cache(start)
-    key = "sav_week_attempt"
+    key = "sav_three_day_attempt"
     if refresh or (not snapshot and creds and st.session_state.get(key) != start.date()):
         if not creds:
             st.warning("未配置 GPA 账号，无法刷新。")
         else:
             st.session_state[key] = start.date()
             trace = []
+            previous = snapshot
             try:
-                with st.spinner("正在查询本周卸船、放行状态变化、闸口和铁路交接事件…"):
+                with st.spinner("正在查询前三个工作日卸船、放行状态变化、闸口和铁路交接事件…"):
                     visits = weekly_activity(creds, start, end, trace)
                 if visits:
+                    checked = datetime.now(ET)
                     try:
-                        snapshot = week_cache(start, end, visits)
-                        st.success("本周动态已保存至数据库。")
+                        snapshot = week_cache(start, checked, visits)
+                        st.success("前三个工作日动态已保存至数据库。")
                     except Exception:
-                        snapshot = (end, visits)
+                        snapshot = (checked, visits)
                         st.warning("数据库写入失败，以下为未保存的实时结果。")
                 else:
-                    st.warning("本次未匹配本周事件，未覆盖数据库。")
+                    st.warning("本次未匹配到所选日期的事件，未覆盖数据库。")
             except LookupFailure as exc:
                 st.error(str(exc))
             if trace:
                 st.table([{k:str(v) for k,v in info.items() if k != "请求柜数"} for info,_ in trace])
-            if snapshot and snapshot[0] < end:
+            if snapshot and snapshot is previous:
                 st.warning("当前显示上次保存的记录。")
     if not snapshot:
-        st.info("数据库暂无本周记录。可使用上方按钮重新查询。")
+        st.info("数据库暂无前三个工作日记录。可使用上方按钮重新查询。")
         return
     checked, visits = snapshot
-    st.caption(f"数据截至 {checked:%Y-%m-%d %H:%M:%S %Z} · 筛选仅读取已获取的数据。历史可提事件不代表当前可提。")
+    st.caption(f"采集时间 {checked:%Y-%m-%d %H:%M:%S %Z} · 筛选仅读取已获取的数据。历史可提事件不代表当前可提。")
     records = weekly_table(visits)
     a,b,c = st.columns([2,2,1])
     q = a.text_input("柜号、船名或航司", key="sav_week_search").strip().upper()
