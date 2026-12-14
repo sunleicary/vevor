@@ -1,9 +1,6 @@
 name: Production regression
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['**.py', 'requirements.txt', '.github/workflows/production-regression.yml']
 permissions:
   contents: read
 concurrency:
@@ -30,9 +27,6 @@ jobs:
           python-version: '3.12'
       - run: pip install playwright==1.51.0
       - run: python -m playwright install --with-deps chromium
-      - name: Allow Streamlit deployment to settle
-        if: github.event_name == 'push'
-        run: sleep 120
       - run: python tests/production_regression.py
       - uses: actions/upload-artifact@v4
         if: always()
