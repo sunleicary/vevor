@@ -17,7 +17,7 @@ from global_overview import show_global_overview, is_us_country
 from theme import apply_theme
 import auth
 # Streamlit may retain imported modules across source updates.
-if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-16" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
+if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-17" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
     try:
         reload(auth)
     except ImportError:
@@ -170,6 +170,8 @@ with st.sidebar:
     requested_port = {"sav-schedule": schedule_page, "sav": gpa_page, "hou": hou_page}.get(st.query_params.get("port"))
     if requested_port and requested_port in allowed_modules:
         st.session_state["gtms_active_module"] = requested_port
+    elif requested_port == schedule_page:
+        st.warning("当前角色未获萨凡纳船舶到港计划权限，请管理员在角色管理中核对授权。")
     visible_domains = [domain for domain in navigation if any(item in allowed_modules for item in navigation[domain])]
     # Tree navigation: expand/collapse first-level groups and click child pages.
     short_labels = {
@@ -279,8 +281,10 @@ if module not in allowed_modules:
 import system_usage
 system_usage.record(user, module, APP_NAME)
 if module == schedule_page:
-    from savannah_gpa import show_schedule
-    show_schedule(is_admin(user))
+    import savannah_gpa
+    if not hasattr(savannah_gpa, "show_schedule"):
+        reload(savannah_gpa)
+    savannah_gpa.show_schedule(is_admin(user))
     st.stop()
 if module == hou_page:
     from houston_evp import show
