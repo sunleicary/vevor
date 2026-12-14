@@ -282,7 +282,7 @@ import system_usage
 system_usage.record(user, module, APP_NAME)
 if module == schedule_page:
     import savannah_gpa
-    if not hasattr(savannah_gpa, "show_schedule"):
+    if not hasattr(savannah_gpa, "read_schedule"):
         reload(savannah_gpa)
     savannah_gpa.show_schedule(is_admin(user))
     st.stop()
