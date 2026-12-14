@@ -11,7 +11,7 @@ from houston_evp import NoRedirect, LookupFailure
 from urllib.request import build_opener
 from urllib.error import HTTPError
 from http.client import HTTPException
-from datetime import datetime
+from datetime import datetime, timedelta
 from time import monotonic
 from contextlib import contextmanager
 
@@ -357,6 +357,10 @@ def show(admin):
                         st.success("认证成功，已保存。请在 15 秒后查柜。")
         if not creds:
             st.info("请管理员先配置 GPA 账号。可查询已有缓存。")
+        mode = st.radio("查询方式", ["按柜号查询", "本周海柜历史动态"], index=int(st.query_params.get("port") == "sav-week"), horizontal=True, key="sav_lookup_mode")
+        if mode == "本周海柜历史动态":
+            show_weekly(st, creds)
+            return
         after, _ = cached([])
         if after:
             st.button("检查查询额度", key="sav_check")
@@ -567,3 +571,136 @@ def show_schedule(admin):
     if admin:
         with st.expander("管理员 · 本航次原始字段"):
             st.json(visible[idx])
+
+
+def week_window(now):
+    end = now.astimezone(ET).replace(microsecond=0)
+    start = (end - timedelta(days=end.weekday())).replace(hour=0, minute=0, second=0)
+    return start, end
+
+
+def weekly_activity(creds, start, end, trace):
+    payload = {"eventTypeIds": list(EVENTS),
+               "eventFromDate": start.strftime("%Y-%m-%dT%H:%M:%S"),
+               "eventToDate": end.strftime("%Y-%m-%dT%H:%M:%S")}
+    bearer = token(creds, trace, schedule=True)
+    request = Request(BASE + "/container-activity", data=json.dumps(payload).encode(),
+                      headers={"Authorization": "Bearer " + bearer, "Content-Type": "application/json",
+                               "Accept": "application/json"})
+    rows = fetch(request, "GPA 本周历史动态", allow_list=True, trace=trace)
+    if isinstance(rows, dict) and "containerNbr" in rows:
+        rows = [rows]
+    if not isinstance(rows, list):
+        raise LookupFailure("历史动态响应结构异常，未更新数据库。")
+    info = trace[-1][0]
+    info["返回条数"] = len(rows)
+    visits = []
+    for row in rows:
+        if (not isinstance(row, dict) or not isinstance(row.get("containerNbr"), str)
+                or not row["containerNbr"].strip() or not isinstance(row.get("events"), list)):
+            raise LookupFailure("历史记录缺少柜号或事件列表，未更新数据库。")
+        events = []
+        for e in row["events"]:
+            if not isinstance(e, dict) or not isinstance(e.get("eventType"), str):
+                raise LookupFailure("历史事件格式异常，未更新数据库。")
+            try:
+                stamp = datetime.fromisoformat(e.get("eventTime"))
+            except (TypeError, ValueError):
+                raise LookupFailure("无法解析历史事件时间，未更新数据库。") from None
+            stamp = stamp.astimezone(ET) if stamp.tzinfo else stamp.replace(tzinfo=ET)
+            if start <= stamp <= end:
+                events.append({"eventTime": stamp.strftime("%Y-%m-%d %H:%M:%S %Z"),
+                               "eventType": e["eventType"]})
+        if events:
+            visit = {k: row.get(k) for k in ("containerNbr", "terminal", "lineId", "category",
+                     "inVesselName", "outCarrierMode", "inTime", "outTime", "sizeTypeHeight")}
+            visits.append(dict(visit, events=events))
+    info.update(结果="成功" if visits else "成功，本周无匹配事件",
+                匹配柜数=len({v["containerNbr"] for v in visits}),
+                本周事件数=sum(len(v["events"]) for v in visits))
+    return visits
+
+
+def week_cache(start, end=None, visits=None):
+    with connect(None) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS gtms_gpa_weekly_activity (
+            week_start date PRIMARY KEY, checked timestamptz NOT NULL, payload text NOT NULL)""")
+        if visits:
+            db.execute("""INSERT INTO gtms_gpa_weekly_activity(week_start,checked,payload)
+                VALUES(?,?,?) ON CONFLICT(week_start) DO UPDATE SET
+                checked=excluded.checked,payload=excluded.payload
+                WHERE gtms_gpa_weekly_activity.checked < excluded.checked""",
+                (start.date(), end, json.dumps(visits, ensure_ascii=False)))
+        row = db.execute("SELECT checked,payload FROM gtms_gpa_weekly_activity WHERE week_start=?",
+                         (start.date(),)).fetchone()
+    if row:
+        return row[0].astimezone(ET), json.loads(row[1])
+
+
+def weekly_table(visits):
+    records = []
+    for v in visits:
+        for e in v["events"]:
+            code = e["eventType"]
+            records.append({"时间（美东）": e["eventTime"], "柜号": v["containerNbr"],
+                            "动态": EVENTS.get(code, code), "码头": v["terminal"], "航司": v["lineId"],
+                            "船名": v["inVesselName"], "类别": display(v["category"]),
+                            "出场方式": display(v["outCarrierMode"]), "柜型": v["sizeTypeHeight"],
+                            "进场时间": v["inTime"], "出场时间": v["outTime"], "事件代码": code})
+    return sorted(records, key=lambda r: r["时间（美东）"], reverse=True)
+
+
+def show_weekly(st, creds):
+    start, end = week_window(datetime.now(ET))
+    st.subheader("本周海柜历史动态")
+    st.caption(f"美东时间 {start:%Y-%m-%d %H:%M} 至 {end:%Y-%m-%d %H:%M} · GPA 账号可见范围 · 仅查询历史事件，不占用查柜额度。")
+    refresh = st.button("从 GPA 更新本周动态", type="primary")
+    snapshot = week_cache(start)
+    key = "sav_week_attempt"
+    if refresh or (not snapshot and creds and st.session_state.get(key) != start.date()):
+        if not creds:
+            st.warning("未配置 GPA 账号，无法刷新。")
+        else:
+            st.session_state[key] = start.date()
+            trace = []
+            try:
+                with st.spinner("正在查询本周卸船、放行状态变化、闸口和铁路交接事件…"):
+                    visits = weekly_activity(creds, start, end, trace)
+                if visits:
+                    try:
+                        snapshot = week_cache(start, end, visits)
+                        st.success("本周动态已保存至数据库。")
+                    except Exception:
+                        snapshot = (end, visits)
+                        st.warning("数据库写入失败，以下为未保存的实时结果。")
+                else:
+                    st.warning("本次未匹配本周事件，未覆盖数据库。")
+            except LookupFailure as exc:
+                st.error(str(exc))
+            if trace:
+                st.table([{k:str(v) for k,v in info.items() if k != "请求柜数"} for info,_ in trace])
+            if snapshot and snapshot[0] < end:
+                st.warning("当前显示上次保存的记录。")
+    if not snapshot:
+        st.info("数据库暂无本周记录。可使用上方按钮重新查询。")
+        return
+    checked, visits = snapshot
+    st.caption(f"数据截至 {checked:%Y-%m-%d %H:%M:%S %Z} · 筛选仅读取已获取的数据。历史可提事件不代表当前可提。")
+    records = weekly_table(visits)
+    a,b,c = st.columns([2,2,1])
+    q = a.text_input("柜号、船名或航司", key="sav_week_search").strip().upper()
+    kinds = b.multiselect("事件类型", sorted({r["动态"] for r in records}), key="sav_week_kinds")
+    days = c.multiselect("事件日期", sorted({r["时间（美东）"][:10] for r in records}), key="sav_week_days")
+    selected = [r for r in records if (not kinds or r["动态"] in kinds)
+                and (not days or r["时间（美东）"][:10] in days)
+                and (not q or any(q in str(r[k] or "").upper() for k in ("柜号","船名","航司")))]
+    def count(*codes):
+        return len({r["柜号"] for r in selected if not codes or r["事件代码"] in codes})
+    for col,label,n in zip(st.columns(5), ["柜量（去重）","事件数","发生卸船","转为可提","铁路交接"],
+                          [count(),len(selected),count("UNIT_DISCH"),count("UNIT_CTR_AVAILABLE"),
+                           count("RAILINTIN","RAILINTOUT")]):
+        col.metric(label,n)
+    if selected:
+        st.dataframe(selected, hide_index=True, use_container_width=True)
+    else:
+        st.info("没有符合筛选条件的事件。")
