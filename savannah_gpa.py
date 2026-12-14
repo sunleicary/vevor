@@ -123,9 +123,9 @@ def box():
     return Fernet(base64.urlsafe_b64encode(kdf.derive(key.encode())))
 
 
-def reserve(auth=False):
+def reserve(auth=False, schedule=False):
     # Atomic conditional update; commit before HTTP so concurrent sessions share one slot.
-    col, interval = ("auth_after", "15 seconds") if auth else ("query_after", "60 minutes")
+    col, interval = ("auth_after", "30 seconds" if schedule else "15 seconds") if auth else ("query_after", "60 minutes")
     with connect(None) as db:
         ok = db.execute(f"""UPDATE gtms_gpa_state SET {col}=now()+interval '{interval}'
             WHERE id=1 AND ({col} IS NULL OR {col}<=now()) RETURNING id""").fetchone()
@@ -133,11 +133,11 @@ def reserve(auth=False):
             raise LookupFailure("认证请求间隔过短，请稍后再试。" if auth else "本小时查询额度已使用。")
 
 
-def token(credentials, trace=None):
+def token(credentials, trace=None, schedule=False):
     user, password, secret = credentials
     if not all(credentials):
         raise LookupFailure("请填写 GPA 用户名、密码和 Client Secret。")
-    reserve(auth=True)
+    reserve(auth=True, schedule=schedule)
     data = urlencode(dict(grant_type="password", client_id="kong", audience="profile",
                           username=user, password=password, client_secret=secret)).encode()
     result = fetch(Request(BASE + "/token", data=data,
@@ -315,26 +315,31 @@ def describe(row):
     return "未知"
 
 
+def load_credentials(st):
+    sealed = initialize()
+    creds = None
+    if sealed:
+        try:
+            creds = json.loads(box().decrypt(sealed.encode()))
+        except Exception:
+            st.warning("无法解密，请管理员重新保存 GPA 凭据。")
+    else:
+        try:
+            values = [st.secrets.get(k, default) for k, default in
+                      [("GPA_USERNAME", "vevor"), ("GPA_PASSWORD", ""), ("GPA_CLIENT_SECRET", "")]]
+            if all(values):
+                creds = values
+        except (FileNotFoundError, ValueError):
+            pass
+    return creds
+
+
 def show(admin):
     import streamlit as st
     st.title("萨凡纳港口海柜状态查询")
     st.caption("SAV  /  Georgia Ports Authority · 进口重柜   ｜   GPA 不提供码头或航司 LFD")
     try:
-        sealed = initialize()
-        creds = None
-        if sealed:
-            try:
-                creds = json.loads(box().decrypt(sealed.encode()))
-            except Exception:
-                st.warning("无法解密，请管理员重新保存 GPA 凭据。")
-        else:
-            try:
-                values = [st.secrets.get(k, default) for k, default in
-                          [("GPA_USERNAME", "vevor"), ("GPA_PASSWORD", ""), ("GPA_CLIENT_SECRET", "")]]
-                if all(values):
-                    creds = values
-            except (FileNotFoundError, ValueError):
-                pass
+        creds = load_credentials(st)
         if admin:
             with st.expander("GPA 账号设置 · 仅管理员", expanded=not creds):
                 with st.form("sav_setup", clear_on_submit=True):
@@ -406,3 +411,116 @@ def show(admin):
         st.warning(str(exc))
     except Exception:
         st.error("查询未完成，请核对数据库和 GPA 配置，或稍后仅查缓存。")
+
+def vessel_schedule(creds, trace):
+    bearer = token(creds, trace, schedule=True)
+    request = Request(BASE + "/vessel-schedule", headers={
+        "Authorization": "Bearer " + bearer, "Accept": "application/json"})
+    rows = fetch(request, "GPA 船期查询", allow_list=True, trace=trace)
+    if not isinstance(rows, list) or any(
+        not isinstance(v, dict) or not (v.get("vesselName") or v.get("vesselId"))
+        or not isinstance(v.get("shippingLines") or [], list)
+        or any(not isinstance(line, dict) for line in (v.get("shippingLines") or []))
+        for v in rows
+    ):
+        raise LookupFailure("GPA 返回的船期格式异常，未更新上次结果。")
+    trace[-1][0].update(结果="成功" if rows else "成功，暂无船期", 返回条数=len(rows))
+    return sanitize(rows)
+
+
+def vessel_time(value):
+    if not value:
+        return "—"
+    try:
+        dt = datetime.fromisoformat(str(value))
+        if dt.tzinfo:
+            dt = dt.astimezone(ET)
+        return dt.strftime("%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return str(value)
+
+
+def vessel_table(rows):
+    result = []
+    for v in rows:
+        lines = v.get("shippingLines") or []
+        result.append({"预计到港 ETA": vessel_time(v.get("eta")), "船名": v.get("vesselName") or v["vesselId"],
+            "进口航次": v.get("inVoyage"), "码头": v.get("terminal"), "泊位": v.get("berth"),
+            "航线": v.get("service"), "船舶运营商": v.get("vesselOperator"),
+            "船公司": "、".join(str(x["lineName"]) for x in lines if x.get("lineName")),
+            "出口航次": v.get("outVoyage"), "实际到港 ATA": vessel_time(v.get("ata")),
+            "预计离港 ETD": vessel_time(v.get("etd")), "实际离港 ATD": vessel_time(v.get("atd")),
+            "干柜最早进场": vessel_time(v.get("dryEarliestReceive")),
+            "冷藏柜最早进场": vessel_time(v.get("reeferEarliestReceive")),
+            "码头截收": vessel_time(v.get("terminalCutOff")), "船舶编号": v.get("vesselId"),
+            "劳氏编号": v.get("lloydsId"), "码头位置码": v.get("terminalUnloc"),
+            "收柜日期锁定": display(v.get("erdlocked"))})
+    return result
+
+
+def show_schedule(admin):
+    import streamlit as st
+    st.title("萨凡纳船舶到港计划")
+    st.caption("Georgia Ports Authority · 未来 28 天 · 美东时间 ｜ 船期查询不占用每小时一次的进口柜可提查询额度。")
+    key = "sav_schedule_snapshot"
+    if st.button("查询 / 刷新船期", type="primary"):
+        trace = []
+        try:
+            creds = load_credentials(st)
+            if not creds:
+                raise LookupFailure("请管理员在萨凡纳港口海柜状态查询页配置 GPA 账号。")
+            with st.spinner("正在获取 GPA 船期…"):
+                rows = vessel_schedule(creds, trace)
+            st.session_state[key] = (datetime.now(ET), rows)
+        except LookupFailure as exc:
+            st.error(str(exc))
+        except Exception:
+            st.error("未完成船期查询，请检查 GPA 配置和数据库连接。")
+        finally:
+            st.session_state[key + "_trace"] = [info for info, _ in trace]
+            st.session_state[key + "_failed"] = not trace or not trace[-1][0]["结果"].startswith("成功") or len(trace)<2
+    trace = st.session_state.get(key + "_trace", [])
+    if trace:
+        st.caption("最近一次请求诊断 · 筛选不会重新调用港口接口")
+        st.table([{k:str(v) for k,v in info.items() if k not in ("请求柜数","匹配柜数")} for info in trace])
+    if key not in st.session_state:
+        st.info("点击上方按钮直接查询，无需输入柜号或订舱号。")
+        return
+    checked, rows = st.session_state[key]
+    if st.session_state.get(key + "_failed"):
+        st.warning("刷新未成功，以下为上次查询结果。")
+    st.caption("数据获取时间 " + checked.strftime("%Y-%m-%d %H:%M:%S %Z"))
+    if not rows:
+        st.info("船期接口返回空列表，请向 GPA 核实船期数据范围。")
+        return
+    a,b = st.columns([2,1])
+    q = a.text_input("搜索船名、航次、航线、船公司或劳氏编号").strip().casefold()
+    terminals = sorted({v["terminal"] for v in rows if v.get("terminal")})
+    selected = b.multiselect("码头（默认全部）", terminals)
+    visible = sorted([v for v in rows if (not selected or v.get("terminal") in selected)
+                      and (not q or q in json.dumps(v, ensure_ascii=False).casefold())],
+                     key=lambda v: vessel_time(v.get("eta")))
+    for col, label, count in zip(st.columns(3), ["返回航次", "筛选后航次", "涉及码头"],
+                                 [len(rows), len(visible), len({v.get("terminal") for v in visible if v.get("terminal")})]):
+        col.metric(label, count)
+    if not visible:
+        st.info("无匹配航次，请调整筛选条件。")
+        return
+    table = vessel_table(visible)
+    st.dataframe(table, hide_index=True, use_container_width=True)
+    st.subheader("航次详情")
+    labels = [f"{i+1} · {v['预计到港 ETA']} · {v['船名']} · {v['进口航次'] or '—'} · {v['码头'] or '—'}"
+              for i,v in enumerate(table)]
+    choice = st.selectbox("选择航次", labels)
+    idx = labels.index(choice)
+    details = table[idx]
+    st.table([{"项目": k, "内容": str(v or "—")} for k,v in details.items()])
+    lines = visible[idx].get("shippingLines")
+    if lines:
+        st.markdown("**各船公司收柜安排**")
+        st.table([{"船公司": x.get("lineName"), "干柜最早进场": vessel_time(x.get("dryEarliestReceive")),
+                   "冷藏柜最早进场": vessel_time(x.get("reeferEarliestReceive")),
+                   "码头截收": vessel_time(x.get("terminalCutOff"))} for x in lines])
+    if admin:
+        with st.expander("管理员 · 本航次原始字段"):
+            st.json(visible[idx])
