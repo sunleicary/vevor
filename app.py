@@ -167,7 +167,7 @@ with st.sidebar:
     gpa_page = "萨凡纳港口海柜状态查询"
     hou_page = "休斯顿港口海柜查询"
     schedule_page = "萨凡纳船舶到港计划"
-    requested_port = {"sav-schedule": schedule_page, "sav": gpa_page, "hou": hou_page}.get(st.query_params.get("port"))
+    requested_port = {"sav-week": gpa_page, "sav-schedule": schedule_page, "sav": gpa_page, "hou": hou_page}.get(st.query_params.get("port"))
     if requested_port and requested_port in allowed_modules:
         st.session_state["gtms_active_module"] = requested_port
     elif requested_port == schedule_page:
@@ -210,7 +210,7 @@ with st.sidebar:
                     use_container_width=True,
                     type="primary" if active else "secondary",
                 ):
-                    if st.query_params.get("port") in ("sav", "hou", "sav-schedule"):
+                    if st.query_params.get("port") in ("sav", "hou", "sav-schedule", "sav-week"):
                         del st.query_params["port"]
                     st.session_state["gtms_active_module"] = item
                     st.rerun()
@@ -278,8 +278,10 @@ if module == hou_page:
     show(is_admin(user))
     st.stop()
 if module == gpa_page:
-    from savannah_gpa import show
-    show(is_admin(user))
+    import savannah_gpa
+    if not hasattr(savannah_gpa, "show_weekly"):
+        reload(savannah_gpa)
+    savannah_gpa.show(is_admin(user))
     st.stop()
 if module == "系统使用情况分析":
     system_usage.show(user, APP_NAME)
