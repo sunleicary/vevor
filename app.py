@@ -165,8 +165,10 @@ with st.sidebar:
     allowed_modules = permitted_modules(user)
 
     gpa_page = "萨凡纳港口海柜状态查询"
-    if gpa_page in allowed_modules and st.query_params.get("port") == "sav":
-        st.session_state["gtms_active_module"] = gpa_page
+    hou_page = "休斯顿港口海柜查询"
+    requested_port = {"sav": gpa_page, "hou": hou_page}.get(st.query_params.get("port"))
+    if requested_port and requested_port in allowed_modules:
+        st.session_state["gtms_active_module"] = requested_port
     visible_domains = [domain for domain in navigation if any(item in allowed_modules for item in navigation[domain])]
     # Tree navigation: expand/collapse first-level groups and click child pages.
     short_labels = {
@@ -206,7 +208,7 @@ with st.sidebar:
                     type="primary" if active else "secondary",
                 ):
                     st.session_state.pop("twin_view", None)
-                    if st.query_params.get("port") == "sav":
+                    if st.query_params.get("port") in ("sav", "hou"):
                         del st.query_params["port"]
                     st.session_state["gtms_active_module"] = item
                     st.rerun()
@@ -253,7 +255,7 @@ with st.sidebar:
             for twin_view in twin_views:
                 if st.button(twin_view, key="twin_nav_"+twin_view, use_container_width=True):
                     st.session_state["gtms_active_module"] = "港后运营工作台-美国"
-                    if st.query_params.get("port") == "sav":
+                    if st.query_params.get("port") in ("sav", "hou"):
                         del st.query_params["port"]
                     st.session_state["twin_view"] = twin_view
                     st.rerun()
@@ -275,6 +277,10 @@ if module not in allowed_modules:
 
 import system_usage
 system_usage.record(user, module, APP_NAME)
+if module == hou_page:
+    from houston_evp import show
+    show(is_admin(user))
+    st.stop()
 if module == gpa_page:
     from savannah_gpa import show
     show(is_admin(user))
@@ -308,6 +314,7 @@ def show_help_center(user, allowed_modules):
         ("智能LFD预警-美国", "港后LFD智能预警管理", "查看超期、今日到期、未来1–3天及缺少LFD四类风险；按区域、拖车商及风险等级筛选，核实ETA、ATA、卸柜、提箱和LFD，导出CSV或复制催办文案发送。"),
         ("智能LFD预警-非美国", "港后LFD智能预警管理-非美国", "操作与美国相同，按目的仓国家汇总。当前统一按美东日期判断风险；需核实当地码头最新LFD。"),
         ("港后拖车商DO分配", "港后拖车商DO分配", "进入DO分配页面，核对排柜单号、区域及供应商，按页面提供的操作完成分配；提交前检查对象是否正确。"),
+        ("休斯顿港口海柜查询", "休斯顿港口海柜查询", "输入单个柜号查询 Port Houston 的码头状态、限制及时间记录。"),
         ("萨凡纳港口海柜状态查询", "萨凡纳港口海柜状态查询", "输入 1–50 个柜号查询 GPA 可提状态，或查看已有缓存。所有用户每小时共享一次港口查询。"),
         ("货柜详细信息查询", "货柜详细信息查询", "通过页面查询条件定位货柜，核对排柜单号及箱号，查看运输节点及时间记录。排柜单号为业务唯一标识。"),
         ("美国港后供应商计划与执行管理", "美国港后供应商计划与执行管理", "维护或导入年度区域分配计划及产能，选择月份区间比较计划占比、实际占比和差额；各区域计划占比合计应为100%。"),
