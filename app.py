@@ -210,7 +210,6 @@ with st.sidebar:
                     use_container_width=True,
                     type="primary" if active else "secondary",
                 ):
-                    st.session_state.pop("twin_view", None)
                     if st.query_params.get("port") in ("sav", "hou", "sav-schedule"):
                         del st.query_params["port"]
                     st.session_state["gtms_active_module"] = item
@@ -252,18 +251,6 @@ with st.sidebar:
             workbench_views.pop("港后供应商KPI考核")
         view = "运营总览"
         page = workbench_views[view]
-    if "港后运营工作台-美国" in allowed_modules:
-        with st.expander("美国港后物流数字孪生中心", expanded=bool(st.session_state.get("twin_view"))):
-            from digital_twin import VIEWS as twin_views
-            for twin_view in twin_views:
-                if st.button(twin_view, key="twin_nav_"+twin_view, use_container_width=True):
-                    st.session_state["gtms_active_module"] = "港后运营工作台-美国"
-                    if st.query_params.get("port") in ("sav", "hou", "sav-schedule"):
-                        del st.query_params["port"]
-                    st.session_state["twin_view"] = twin_view
-                    st.rerun()
-        if module == "港后运营工作台-美国" and st.session_state.get("twin_view") in twin_views:
-            page = st.session_state["twin_view"]
     render_sidebar_account()
 
 # Pages without a migrated backend are visible as planned modules, not fake data forms.
@@ -577,10 +564,6 @@ if "目的港预计卸柜时间" not in df.columns:
 if "ETA（计算）" not in df and "ETA(计算)" not in df:
     st.warning("数据库尚未保存ETA（计算），请重新上传完整源表启用第三级日期兜底。")
 df["统计日期_dt"] = df["ETA日期_dt"].fillna(pd.to_datetime(df["目的港预计卸柜时间"], errors="coerce", format="mixed")).fillna(pd.to_datetime(df.get("ETA（计算）", df.get("ETA(计算)", pd.Series("", index=df.index))), errors="coerce", format="mixed"))
-if module == "港后运营工作台-美国" and st.session_state.get("twin_view") == page:
-    from digital_twin import show as show_digital_twin
-    show_digital_twin(df.loc[df["目的仓国家"].map(is_us_country)].copy(), page)
-    st.stop()
 # Container detail is a global historical lookup, independent of report filters.
 if page == "货柜详情":
     q = df.copy()
