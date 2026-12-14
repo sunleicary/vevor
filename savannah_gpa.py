@@ -7,7 +7,86 @@ from urllib.request import Request
 from zoneinfo import ZoneInfo
 
 from db_backend import connect
-from houston_evp import fetch, LookupFailure
+from houston_evp import NoRedirect, LookupFailure
+from urllib.request import build_opener
+from urllib.error import HTTPError
+from http.client import HTTPException
+from datetime import datetime
+from time import monotonic
+from contextlib import contextmanager
+
+
+def sanitize(value):
+    if isinstance(value, list):
+        return [sanitize(x) for x in value]
+    if isinstance(value, dict):
+        return {k: ("已隐藏" if re.search("token|password|secret|authorization|cookie|api.key", k, re.I)
+                    else sanitize(v)) for k, v in value.items()}
+    return value
+
+
+def fetch(request, stage, allow_list=False, trace=None, ids=None):
+    auth = ids is None
+    info = {"步骤": stage, "请求柜数": "—" if auth else len(ids), "HTTP": "—",
+            "返回条数": "—", "匹配柜数": "—", "结果": "响应校验失败",
+            "发起时间（美东）": datetime.now(ET).strftime("%m/%d %H:%M:%S %Z")}
+    detail = {"接口": request.get_method() + " " + request.full_url.split("?")[0]}
+    if not auth:
+        detail["请求参数"] = json.loads(request.data) if request.data else {"containerNbr": ids[0]}
+    if trace is not None:
+        trace.append((info, detail))
+    start = monotonic()
+    try:
+        with build_opener(NoRedirect).open(request, timeout=15) as response:
+            info["HTTP"] = response.status
+            obj = json.load(response)
+    except HTTPError as exc:
+        info.update(HTTP=exc.code, 结果="请求失败")
+        exc.close()
+        hint = {401:"请核对凭据", 403:"请核对权限", 429:"请稍后重试"}.get(exc.code, "请联系管理员")
+        raise LookupFailure(f"{stage}失败（HTTP {exc.code}），{hint}。") from None
+    except (OSError, HTTPException, ValueError):
+        info["结果"] = "未收到完整响应" if info["HTTP"] == "—" else "响应无法解析"
+        raise LookupFailure(stage + "未收到有效响应，请检查网络或稍后重试。") from None
+    finally:
+        info["耗时（毫秒）"] = round((monotonic() - start) * 1000)
+    if not auth:
+        detail["响应报文（脱敏）"] = sanitize(obj)
+    if not (isinstance(obj, dict) or allow_list and isinstance(obj, list)):
+        raise LookupFailure(stage + "返回格式异常。")
+    return obj
+
+
+def validated(trace, rows=None):
+    if not trace:
+        return
+    info = trace[-1][0]
+    info["结果"] = "成功"
+    if rows is not None:
+        info["返回条数"] = len(rows)
+        info["匹配柜数"] = len({r["containerNbr"] for r in rows})
+        if not rows:
+            info["结果"] = "成功，未匹配"
+
+
+@contextmanager
+def diagnostics(st, admin, auth_only=False):
+    trace = []
+    try:
+        yield trace
+    finally:
+        st.subheader("接口调用诊断")
+        steps = ["GPA 认证"] if auth_only else ["GPA 认证", "GPA 可提状态查询", "GPA 历史动态查询"]
+        actual = {info["步骤"]: info for info, _ in trace}
+        st.table([{k: str(v) for k, v in actual.get(step, {"步骤": step, "结果": "未调用"}).items()} for step in steps])
+        if not auth_only:
+            st.caption("仅对可提接口未匹配的柜号补查历史。同一柜号可返回多条历史记录。")
+        if admin and trace:
+            with st.expander("管理员 · 请求参数与响应报文"):
+                st.caption("认证仅显示接口地址。密钥、令牌及错误响应正文不展示。")
+                for _, detail in trace:
+                    st.json(detail, expanded=False)
+
 
 BASE = "https://api.gaports.com"
 ET = ZoneInfo("America/New_York")
@@ -54,7 +133,7 @@ def reserve(auth=False):
             raise LookupFailure("认证请求间隔过短，请稍后再试。" if auth else "本小时查询额度已使用。")
 
 
-def token(credentials):
+def token(credentials, trace=None):
     user, password, secret = credentials
     if not all(credentials):
         raise LookupFailure("请填写 GPA 用户名、密码和 Client Secret。")
@@ -62,10 +141,11 @@ def token(credentials):
     data = urlencode(dict(grant_type="password", client_id="kong", audience="profile",
                           username=user, password=password, client_secret=secret)).encode()
     result = fetch(Request(BASE + "/token", data=data,
-                           headers={"Content-Type": "application/x-www-form-urlencoded"}), "GPA 认证")
+                           headers={"Content-Type": "application/x-www-form-urlencoded"}), "GPA 认证", trace=trace)
     value = result.get("access_token")
     if not isinstance(value, str) or not value or re.search(r"\s", value):
         raise LookupFailure("GPA 未返回有效令牌。")
+    validated(trace)
     return value
 
 
@@ -78,12 +158,12 @@ EVENTS = {
 }
 
 
-def activity(ids, bearer):
+def activity(ids, bearer, trace=None):
     req = Request(BASE + "/container-activity",
                   data=json.dumps({"containerNbrs": ids, "eventTypeIds": list(EVENTS)}).encode(),
                   headers={"Authorization": "Bearer " + bearer, "Content-Type": "application/json",
                            "Accept": "application/json"})
-    rows = fetch(req, "GPA 历史动态查询", allow_list=True)
+    rows = fetch(req, "GPA 历史动态查询", allow_list=True, trace=trace, ids=ids)
     visits = {n: [] for n in ids}
     for row in ([rows] if isinstance(rows, dict) else rows):
         if not isinstance(row, dict) or row.get("containerNbr") not in ids:
@@ -94,6 +174,7 @@ def activity(ids, bearer):
                 or not isinstance(e.get("eventTime"), str) for e in events):
             raise LookupFailure("GPA 历史事件格式异常。")
         visits[row["containerNbr"]].append(dict(row, events=sorted(events, key=lambda e: e["eventTime"])))
+    validated(trace, [rows] if isinstance(rows, dict) else rows)
     return {n: {"visits": v} for n, v in visits.items()}
 
 
@@ -172,7 +253,7 @@ def overview(n, row):
             "最近历史事件": EVENTS.get(code, code or "—"), "事件时间": display(latest.get("eventTime"))}
 
 
-def request_units(ids, bearer):
+def request_units(ids, bearer, trace=None):
     headers = {"Authorization": "Bearer " + bearer, "Accept": "application/json"}
     if len(ids) == 1:
         req = Request(BASE + "/import-availability?" + urlencode({"containerNbr": ids[0]}), headers=headers)
@@ -181,7 +262,7 @@ def request_units(ids, bearer):
         req = Request(BASE + "/import-availability-bulk",
                       data=json.dumps({"containerNbrs": ids}).encode(), headers=headers)
     reserve()
-    result = fetch(req, "GPA 可提状态查询", allow_list=True)
+    result = fetch(req, "GPA 可提状态查询", allow_list=True, trace=trace, ids=ids)
     if isinstance(result, dict):
         result = [result]
     found = {}
@@ -194,10 +275,11 @@ def request_units(ids, bearer):
         if n in found:
             raise LookupFailure("港口返回重复柜号，请联系 GPA 核对。")
         found[n] = row
+    validated(trace, result)
     missing = [n for n in ids if n not in found]
     if missing:
         try:
-            found.update(activity(missing, bearer))
+            found.update(activity(missing, bearer, trace))
         except LookupFailure as exc:
             found.update({n: {"history_error": str(exc)} for n in missing})
     with connect(None) as db:
@@ -261,7 +343,8 @@ def show(admin):
                     secret = st.text_input("Client Secret", type="password", autocomplete="off")
                     if st.form_submit_button("验证并加密保存"):
                         new = [name.strip(), password, secret.strip()]
-                        token(new)
+                        with diagnostics(st, admin, auth_only=True) as trace:
+                            token(new, trace)
                         ciphertext = box().encrypt(json.dumps(new).encode()).decode()
                         with connect(None) as db:
                             db.execute("UPDATE gtms_gpa_state SET sealed=? WHERE id=1", (ciphertext,))
@@ -285,7 +368,8 @@ def show(admin):
             raise LookupFailure("已进入限流时段，请点击仅查缓存。")
         if refresh:
             with st.spinner("正在请求 GPA…"):
-                results = request_units(ids, token(creds))
+                with diagnostics(st, admin) as trace:
+                    results = request_units(ids, token(creds, trace), trace)
                 errors = sum("history_error" in r for r in results.values())
                 history = sum(bool(r.get("visits")) for r in results.values())
                 empty = sum(r.get("visits") == [] for r in results.values())
@@ -293,7 +377,7 @@ def show(admin):
                 st.info(f"共 {len(ids)} 柜 · 可提接口匹配 {current} · 历史匹配 {history} · 均未匹配 {empty} · 历史查询失败 {errors}")
         _, data = cached(ids)
         if not refresh:
-            st.warning("以下为历史快照，请核对采集时间。")
+            st.warning("接口调用诊断 · 本次仅读取缓存，未请求 GPA。以下为历史快照，请核对采集时间。")
         st.caption("时间按 GPA 原值展示，查询时间为美国东部时间。— 表示无值。旧缓存仅含此前保存的字段。")
         if len(ids) > 1:
             st.subheader("批量查询总览")
