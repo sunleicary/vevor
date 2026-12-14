@@ -279,7 +279,7 @@ if module == hou_page:
     st.stop()
 if module == gpa_page:
     import savannah_gpa
-    if not hasattr(savannah_gpa, "show_weekly"):
+    if not hasattr(savannah_gpa, "previous_workdays"):
         reload(savannah_gpa)
     savannah_gpa.show(is_admin(user))
     st.stop()
