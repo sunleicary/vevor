@@ -17,7 +17,7 @@ from global_overview import show_global_overview, is_us_country
 from theme import apply_theme
 import auth
 # Streamlit may retain imported modules across source updates.
-if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-19" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
+if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-20" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
     try:
         reload(auth)
     except ImportError:
@@ -172,7 +172,7 @@ with st.sidebar:
     if requested_port and requested_port in allowed_modules:
         st.session_state["gtms_active_module"] = requested_port
     elif requested_port in (schedule_page, hou_visits):
-        st.warning(f"当前角色未获{requested_port}权限，请管理员在角色管理中核对授权。")
+        st.warning(f"当前角色未获{auth.PORT_LABELS.get(requested_port, requested_port)}权限，请管理员在角色管理中核对授权。")
     visible_domains = [domain for domain in navigation if any(item in allowed_modules for item in navigation[domain])]
     # Tree navigation: expand/collapse first-level groups and click child pages.
     short_labels = {
@@ -186,6 +186,7 @@ with st.sidebar:
         "美国港后供应商计划与执行管理": "美国供应商计划与执行",
         "国际物流服务商KPI数据导入": "KPI 数据导入",
     }
+    short_labels.update(auth.PORT_LABELS)
     short_labels.update(supplier_modules)
     short_labels.update(auth.WAREHOUSE_MODULES)
     available_modules = [item for group in visible_domains for item in navigation[group] if item in allowed_modules]
@@ -268,6 +269,13 @@ if module not in allowed_modules:
 
 import system_usage
 system_usage.record(user, module, APP_NAME)
+if module in auth.PORT_LABELS:
+    if module in (hou_page, hou_visits):
+        import houston_evp as port_api
+    else:
+        import savannah_gpa as port_api
+    if not getattr(port_api, "GLOBAL_PORT_LABELS", False):
+        reload(port_api)
 if module == schedule_page:
     import savannah_gpa
     if not hasattr(savannah_gpa, "read_schedule"):
@@ -319,10 +327,10 @@ def show_help_center(user, allowed_modules):
         ("智能LFD预警-美国", "港后LFD智能预警管理", "查看超期、今日到期、未来1–3天及缺少LFD四类风险；按区域、拖车商及风险等级筛选，核实ETA、ATA、卸柜、提箱和LFD，导出CSV或复制催办文案发送。"),
         ("智能LFD预警-非美国", "港后LFD智能预警管理-非美国", "操作与美国相同，按目的仓国家汇总。当前统一按美东日期判断风险；需核实当地码头最新LFD。"),
         ("港后拖车商DO分配", "港后拖车商DO分配", "进入DO分配页面，核对排柜单号、区域及供应商，按页面提供的操作完成分配；提交前检查对象是否正确。"),
-        ("萨凡纳船舶到港计划", "萨凡纳船舶到港计划", "查询 GPA 未来 28 天船期，按船名、航次和码头筛选并查看截收时间。"),
-        ("休斯顿港口船舶访问计划", "休斯顿港口船舶访问计划", "查看 EVP 船期、活跃船舶、泊位与航司截收时间。"),
-        ("休斯顿港口海柜查询", "休斯顿港口海柜查询", "输入单个柜号查询 Port Houston 的码头状态、限制及时间记录。"),
-        ("萨凡纳港口海柜状态查询", "萨凡纳港口海柜状态查询", "输入 1–50 个柜号查询 GPA 可提状态，或查看已有缓存。所有用户每小时共享一次港口查询。"),
+        ("美国萨凡纳船舶到港计划查询", "萨凡纳船舶到港计划", "查询 GPA 未来 28 天船期，按船名、航次和码头筛选并查看截收时间。"),
+        ("美国休斯顿船舶到港计划查询", "休斯顿港口船舶访问计划", "查看 EVP 船期、活跃船舶、泊位与航司截收时间。"),
+        ("美国休斯顿海柜查询", "休斯顿港口海柜查询", "输入单个柜号查询 Port Houston 的码头状态、限制及时间记录。"),
+        ("美国萨凡纳海柜查询", "萨凡纳港口海柜状态查询", "输入 1–50 个柜号查询 GPA 可提状态，或查看已有缓存。所有用户每小时共享一次港口查询。"),
         ("货柜详细信息查询", "货柜详细信息查询", "通过页面查询条件定位货柜，核对排柜单号及箱号，查看运输节点及时间记录。排柜单号为业务唯一标识。"),
         ("美国港后供应商计划与执行管理", "美国港后供应商计划与执行管理", "维护或导入年度区域分配计划及产能，选择月份区间比较计划占比、实际占比和差额；各区域计划占比合计应为100%。"),
         ("港后供应商绩效管理", "港后供应商绩效管理", "选择统计周期及供应商，查看提柜及时率、送仓准时率、送仓时效、提空及时率和还柜及时率；核对有效样本与无责剔除口径。"),
