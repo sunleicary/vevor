@@ -17,7 +17,7 @@ from global_overview import show_global_overview, is_us_country
 from theme import apply_theme
 import auth
 # Streamlit may retain imported modules across source updates.
-if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-20" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
+if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-21" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
     try:
         reload(auth)
     except ImportError:
@@ -274,7 +274,7 @@ if module in auth.PORT_LABELS:
         import houston_evp as port_api
     else:
         import savannah_gpa as port_api
-    if not getattr(port_api, "GLOBAL_PORT_LABELS", False):
+    if not getattr(port_api, "GLOBAL_PORT_LABELS_V2", False):
         reload(port_api)
 if module == schedule_page:
     import savannah_gpa
@@ -329,8 +329,8 @@ def show_help_center(user, allowed_modules):
         ("港后拖车商DO分配", "港后拖车商DO分配", "进入DO分配页面，核对排柜单号、区域及供应商，按页面提供的操作完成分配；提交前检查对象是否正确。"),
         ("美国萨凡纳船舶到港计划查询", "萨凡纳船舶到港计划", "查询 GPA 未来 28 天船期，按船名、航次和码头筛选并查看截收时间。"),
         ("美国休斯顿船舶到港计划查询", "休斯顿港口船舶访问计划", "查看 EVP 船期、活跃船舶、泊位与航司截收时间。"),
-        ("美国休斯顿海柜查询", "休斯顿港口海柜查询", "输入单个柜号查询 Port Houston 的码头状态、限制及时间记录。"),
-        ("美国萨凡纳海柜查询", "萨凡纳港口海柜状态查询", "输入 1–50 个柜号查询 GPA 可提状态，或查看已有缓存。所有用户每小时共享一次港口查询。"),
+        ("美国休斯顿港口海柜查询", "休斯顿港口海柜查询", "输入单个柜号查询 Port Houston 的码头状态、限制及时间记录。"),
+        ("美国萨凡纳港口海柜查询", "萨凡纳港口海柜状态查询", "输入 1–50 个柜号查询 GPA 可提状态，或查看已有缓存。所有用户每小时共享一次港口查询。"),
         ("货柜详细信息查询", "货柜详细信息查询", "通过页面查询条件定位货柜，核对排柜单号及箱号，查看运输节点及时间记录。排柜单号为业务唯一标识。"),
         ("美国港后供应商计划与执行管理", "美国港后供应商计划与执行管理", "维护或导入年度区域分配计划及产能，选择月份区间比较计划占比、实际占比和差额；各区域计划占比合计应为100%。"),
         ("港后供应商绩效管理", "港后供应商绩效管理", "选择统计周期及供应商，查看提柜及时率、送仓准时率、送仓时效、提空及时率和还柜及时率；核对有效样本与无责剔除口径。"),
