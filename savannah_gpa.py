@@ -336,7 +336,7 @@ def load_credentials(st):
 
 def show(admin):
     import streamlit as st
-    st.title("萨凡纳港口海柜状态查询")
+    st.title("美国萨凡纳海柜查询")
     st.caption("SAV  /  Georgia Ports Authority · 进口重柜   ｜   GPA 不提供码头或航司 LFD")
     try:
         creds = load_credentials(st)
@@ -484,7 +484,7 @@ def save_schedule(checked, rows):
 
 def show_schedule(admin):
     import streamlit as st
-    st.title("萨凡纳船舶到港计划")
+    st.title("美国萨凡纳船舶到港计划查询")
     st.caption("GPA · 采集时起未来 28 天 · 美东时间 ｜ 优先读取数据库。筛选不调用港口，刷新船期不占用查柜额度。")
     refresh = st.button("从 GPA 刷新并保存船期", type="primary")
     try:
@@ -509,7 +509,7 @@ def show_schedule(admin):
         try:
             creds = load_credentials(st)
             if not creds:
-                raise LookupFailure("请管理员在萨凡纳港口海柜状态查询页配置 GPA 账号。")
+                raise LookupFailure("请管理员在美国萨凡纳海柜查询页配置 GPA 账号。")
             with st.spinner("正在获取 GPA 船期…"):
                 rows = vessel_schedule(creds, trace)
             if rows:
@@ -712,3 +712,5 @@ def show_weekly(st, creds):
         st.dataframe(selected, hide_index=True, use_container_width=True)
     else:
         st.info("没有符合筛选条件的事件。")
+
+GLOBAL_PORT_LABELS = True
