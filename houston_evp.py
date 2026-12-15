@@ -215,7 +215,7 @@ def summary(row):
 def show(admin):
     import streamlit as st
     with st.container(border=True):
-        st.subheader("美国休斯顿海柜查询")
+        st.subheader("美国休斯顿港口海柜查询")
         st.caption("Port Houston EVP ｜ 仅查本公司业务柜号。按柜号直查港口，不受台账筛选影响。")
         credentials = _configure(st, admin)
         if not credentials:
@@ -361,7 +361,7 @@ def show_visits(admin):
             except Exception:
                 st.error("船期响应处理失败，请核对接口返回格式。")
     if not snap:
-        st.info("暂无船期。请确认已在美国休斯顿海柜查询中配置账号，再点击刷新。")
+        st.info("暂无船期。请确认已在美国休斯顿港口海柜查询中配置账号，再点击刷新。")
         return
     stamp,rows,nxt = snap
     st.caption(f"最近采集 {stamp:%Y-%m-%d %H:%M:%S %Z} · 筛选仅针对已加载记录。刷新从第一页重新开始。")
@@ -395,4 +395,4 @@ def show_visits(admin):
                    "开始收柜":local(x["beginReceive"]),"普通截收":local(x["cargoCutoff"]),
                    "冷柜截收":local(x["reeferCutoff"]),"危险品截收":local(x["hazCutoff"])} for x in v["lines"]])
 
-GLOBAL_PORT_LABELS = True
+GLOBAL_PORT_LABELS_V2 = True
