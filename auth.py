@@ -17,9 +17,9 @@ ROLES = ("系统管理员", "港后运营人员", "港后拖车商", "财务结�
 LEGACY_ROLES = {"管理员": "系统管理员", "运营人员": "港后运营人员", "只读用户": "海外仓运营人员"}
 # Stable permission IDs keep existing role grants and usage history intact.
 PORT_LABELS = {"萨凡纳港口海柜状态查询":"美国萨凡纳港口海柜查询","萨凡纳船舶到港计划":"美国萨凡纳船舶到港计划查询","休斯顿港口海柜查询":"美国休斯顿港口海柜查询","休斯顿港口船舶访问计划":"美国休斯顿船舶到港计划查询"}
-MENU_SCHEMA_VERSION = "3.2.0-21"
+MENU_SCHEMA_VERSION = "3.2.0-24"
 MODULES = {
-    "运营监控": ["全球国际物流运营总览", "港口与铁路到站动态监控中心-美国", "港口与铁路到站动态监控中心-加拿大", "港口与铁路到站动态监控中心-澳洲", "港口与铁路到站动态监控中心-墨西哥", "港口与铁路到站动态监控中心-欧洲与英国", "港后LFD智能预警管理", "港后LFD智能预警管理-非美国"],
+    "运营监控": ["全球国际物流运营总览", "港口与铁路到站动态监控中心-美国", "美国码头拥堵监控", "港口与铁路到站动态监控中心-加拿大", "港口与铁路到站动态监控中心-澳洲", "港口与铁路到站动态监控中心-墨西哥", "港口与铁路到站动态监控中心-欧洲与英国", "港后LFD智能预警管理", "港后LFD智能预警管理-非美国"],
     "港后业务执行": ["港后运营工作台-美国", "港后运营工作台-非美国", "港后拖车商DO分配", "货柜详细信息查询", "港后运输协同执行中心", "电子POD签收管理中心"],
     "全球港后数据中心": ["萨凡纳港口海柜状态查询", "萨凡纳船舶到港计划", "休斯顿港口海柜查询", "休斯顿港口船舶访问计划"],
     "计划与绩效分析": ["美国港后供应商计划与执行管理", "港后供应商绩效管理", "端到端国际物流时效分析"],
@@ -124,6 +124,12 @@ def ensure_roles():
                 SELECT role, ? FROM gtms_role_permissions WHERE module=?
                 ON CONFLICT (role,module) DO NOTHING""",
                 ("休斯顿港口船舶访问计划", "休斯顿港口海柜查询"))
+        if conn.execute("INSERT INTO gtms_menu_migrations(name) VALUES (?) ON CONFLICT DO NOTHING RETURNING name",
+                        ("us_congestion_v1",)).fetchone():
+            conn.execute("""INSERT INTO gtms_role_permissions(role,module)
+                SELECT DISTINCT role, ? FROM gtms_role_permissions WHERE role=? AND module IN (?,?)
+                ON CONFLICT (role,module) DO NOTHING""",
+                ("美国码头拥堵监控", "港后运营人员", "萨凡纳港口海柜状态查询","休斯顿港口海柜查询"))
         # Convert legacy roles without losing existing user accounts or password hashes.
         for old, new in LEGACY_ROLES.items():
             conn.execute("UPDATE users SET role=? WHERE role=?", (new, old))

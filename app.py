@@ -17,7 +17,7 @@ from global_overview import show_global_overview, is_us_country
 from theme import apply_theme
 import auth
 # Streamlit may retain imported modules across source updates.
-if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-21" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
+if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-24" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
     try:
         reload(auth)
     except ImportError:
@@ -168,7 +168,7 @@ with st.sidebar:
     hou_page = "休斯顿港口海柜查询"
     schedule_page = "萨凡纳船舶到港计划"
     hou_visits = "休斯顿港口船舶访问计划"
-    requested_port = {"hou-visits": hou_visits, "sav-week": gpa_page, "sav-schedule": schedule_page, "sav": gpa_page, "hou": hou_page}.get(st.query_params.get("port"))
+    requested_port = {"congestion": "美国码头拥堵监控", "hou-visits": hou_visits, "sav-week": gpa_page, "sav-schedule": schedule_page, "sav": gpa_page, "hou": hou_page}.get(st.query_params.get("port"))
     if requested_port and requested_port in allowed_modules:
         st.session_state["gtms_active_module"] = requested_port
     elif requested_port in (schedule_page, hou_visits):
@@ -212,7 +212,7 @@ with st.sidebar:
                     use_container_width=True,
                     type="primary" if active else "secondary",
                 ):
-                    if st.query_params.get("port") in ("sav", "hou", "sav-schedule", "sav-week", "hou-visits"):
+                    if st.query_params.get("port") in ("sav", "hou", "sav-schedule", "sav-week", "hou-visits", "congestion"):
                         del st.query_params["port"]
                     st.session_state["gtms_active_module"] = item
                     st.rerun()
@@ -269,6 +269,10 @@ if module not in allowed_modules:
 
 import system_usage
 system_usage.record(user, module, APP_NAME)
+if module == "美国码头拥堵监控":
+    from terminal_congestion import show
+    show(user)
+    st.stop()
 if module in auth.PORT_LABELS:
     if module in (hou_page, hou_visits):
         import houston_evp as port_api
@@ -327,6 +331,7 @@ def show_help_center(user, allowed_modules):
         ("智能LFD预警-美国", "港后LFD智能预警管理", "查看超期、今日到期、未来1–3天及缺少LFD四类风险；按区域、拖车商及风险等级筛选，核实ETA、ATA、卸柜、提箱和LFD，导出CSV或复制催办文案发送。"),
         ("智能LFD预警-非美国", "港后LFD智能预警管理-非美国", "操作与美国相同，按目的仓国家汇总。当前统一按美东日期判断风险；需核实当地码头最新LFD。"),
         ("港后拖车商DO分配", "港后拖车商DO分配", "进入DO分配页面，核对排柜单号、区域及供应商，按页面提供的操作完成分配；提交前检查对象是否正确。"),
+        ("美国码头拥堵监控", "美国码头拥堵监控", "查看 PNCT 官方闸口公告、历史繁忙程度和 PierTrucker 美国港区周转时间。"),
         ("美国萨凡纳船舶到港计划查询", "萨凡纳船舶到港计划", "查询 GPA 未来 28 天船期，按船名、航次和码头筛选并查看截收时间。"),
         ("美国休斯顿船舶到港计划查询", "休斯顿港口船舶访问计划", "查看 EVP 船期、活跃船舶、泊位与航司截收时间。"),
         ("美国休斯顿港口海柜查询", "休斯顿港口海柜查询", "输入单个柜号查询 Port Houston 的码头状态、限制及时间记录。"),
