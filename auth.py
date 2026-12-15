@@ -15,11 +15,13 @@ import streamlit as st
 AUTH_DB = os.environ.get("AUTH_DB_PATH", os.path.join(os.path.dirname(__file__), "users.db"))
 ROLES = ("系统管理员", "港后运营人员", "港后拖车商", "财务结算", "海外仓运营人员")
 LEGACY_ROLES = {"管理员": "系统管理员", "运营人员": "港后运营人员", "只读用户": "海外仓运营人员"}
-MENU_SCHEMA_VERSION = "3.2.0-19"
+# Stable permission IDs keep existing role grants and usage history intact.
+PORT_LABELS = {"萨凡纳港口海柜状态查询":"美国萨凡纳海柜查询","萨凡纳船舶到港计划":"美国萨凡纳船舶到港计划查询","休斯顿港口海柜查询":"美国休斯顿海柜查询","休斯顿港口船舶访问计划":"美国休斯顿船舶到港计划查询"}
+MENU_SCHEMA_VERSION = "3.2.0-20"
 MODULES = {
     "运营监控": ["全球国际物流运营总览", "港口与铁路到站动态监控中心-美国", "港口与铁路到站动态监控中心-加拿大", "港口与铁路到站动态监控中心-澳洲", "港口与铁路到站动态监控中心-墨西哥", "港口与铁路到站动态监控中心-欧洲与英国", "港后LFD智能预警管理", "港后LFD智能预警管理-非美国"],
     "港后业务执行": ["港后运营工作台-美国", "港后运营工作台-非美国", "港后拖车商DO分配", "货柜详细信息查询", "港后运输协同执行中心", "电子POD签收管理中心"],
-    "美国港后数据中心": ["萨凡纳港口海柜状态查询", "萨凡纳船舶到港计划", "休斯顿港口海柜查询", "休斯顿港口船舶访问计划"],
+    "全球港后数据中心": ["萨凡纳港口海柜状态查询", "萨凡纳船舶到港计划", "休斯顿港口海柜查询", "休斯顿港口船舶访问计划"],
     "计划与绩效分析": ["美国港后供应商计划与执行管理", "港后供应商绩效管理", "端到端国际物流时效分析"],
     "商务与费用结算": ["拖车行合同管理", "拖车行异常费用管理", "账期与费用结算管理"],
     "基础主数据管理": ["全球国家与业务区域管理", "全球港口与码头管理", "船司管理", "清关行管理", "海外仓主数据管理", "拖车行主数据管理"],
@@ -58,7 +60,7 @@ ADMIN_ONLY_MODULES = set(MODULES["系统管理"])
 CONFIGURABLE_ROLES = ("港后运营人员", "财务结算", "海外仓运营人员")
 DEFAULT_PERMISSIONS = {
     "系统管理员": ALL_MODULES,
-    "港后运营人员": MODULES["运营监控"] + MODULES["港后业务执行"] + MODULES["美国港后数据中心"] + ["美国港后供应商计划与执行管理", "港后供应商绩效管理", "拖车行异常费用管理", "全球国家与业务区域管理", "全球港口与码头管理", "船司管理", "清关行管理", "海外仓主数据管理", "拖车行主数据管理"],
+    "港后运营人员": MODULES["运营监控"] + MODULES["港后业务执行"] + MODULES["全球港后数据中心"] + ["美国港后供应商计划与执行管理", "港后供应商绩效管理", "拖车行异常费用管理", "全球国家与业务区域管理", "全球港口与码头管理", "船司管理", "清关行管理", "海外仓主数据管理", "拖车行主数据管理"],
     # External suppliers must not access unscoped business reports until supplier-level isolation is implemented.
     "港后拖车商": [],
     "财务结算": ["拖车行合同管理", "拖车行异常费用管理", "账期与费用结算管理"],
@@ -187,7 +189,7 @@ def manage_roles(user):
             st.markdown("**" + group + "**")
             for module in modules:
                 locked = role not in CONFIGURABLE_ROLES or module in ADMIN_ONLY_MODULES or module in SUPPLIER_MODULES or (module in WAREHOUSE_MODULES and role != "海外仓运营人员")
-                if st.checkbox(SUPPLIER_MODULES.get(module,WAREHOUSE_MODULES.get(module,module)),value=module in effective,disabled=locked,key="role_v12_"+role+"_"+module):
+                if st.checkbox(SUPPLIER_MODULES.get(module,WAREHOUSE_MODULES.get(module,PORT_LABELS.get(module,module))),value=module in effective,disabled=locked,key="role_v12_"+role+"_"+module):
                     chosen.append(module)
         save = st.form_submit_button("保存角色权限",disabled=role not in CONFIGURABLE_ROLES)
     if save and role in CONFIGURABLE_ROLES:
