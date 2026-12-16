@@ -17,7 +17,7 @@ from global_overview import show_global_overview, is_us_country
 from theme import apply_theme
 import auth
 # Streamlit may retain imported modules across source updates.
-if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-24" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
+if getattr(auth, "MENU_SCHEMA_VERSION", None) != "3.2.0-28" or getattr(auth, "PORTAL_UI_VERSION", None) != 3:
     try:
         reload(auth)
     except ImportError:
@@ -168,9 +168,13 @@ with st.sidebar:
     hou_page = "休斯顿港口海柜查询"
     schedule_page = "萨凡纳船舶到港计划"
     hou_visits = "休斯顿港口船舶访问计划"
-    requested_port = {"congestion": "美国码头拥堵监控", "hou-visits": hou_visits, "sav-week": gpa_page, "sav-schedule": schedule_page, "sav": gpa_page, "hou": hou_page}.get(st.query_params.get("port"))
+    requested_port = {"tasks":"定时任务管理中心","hou-yard":"海柜释放及可提状态监控中心", "congestion": "美国码头拥堵监控", "hou-visits": hou_visits, "sav-week": gpa_page, "sav-schedule": schedule_page, "sav": gpa_page, "hou": hou_page}.get(st.query_params.get("port"))
     if requested_port and requested_port in allowed_modules:
         st.session_state["gtms_active_module"] = requested_port
+    elif requested_port == "定时任务管理中心":
+        st.warning("仅系统管理员可访问定时任务管理中心。")
+    elif requested_port == "海柜释放及可提状态监控中心":
+        st.warning("当前角色未获「海柜释放及可提状态监控中心」权限，请管理员在角色管理 → 全球港后数据中心中核对授权。")
     elif requested_port in (schedule_page, hou_visits):
         st.warning(f"当前角色未获{auth.PORT_LABELS.get(requested_port, requested_port)}权限，请管理员在角色管理中核对授权。")
     visible_domains = [domain for domain in navigation if any(item in allowed_modules for item in navigation[domain])]
@@ -200,7 +204,7 @@ with st.sidebar:
     for domain in visible_domains:
         with st.expander(
             domain,
-            expanded=module in navigation[domain],
+            expanded=module in navigation[domain] or (domain == "全球港后数据中心" and "海柜释放及可提状态监控中心" in allowed_modules),
         ):
             for item in navigation[domain]:
                 if item not in allowed_modules:
@@ -212,7 +216,7 @@ with st.sidebar:
                     use_container_width=True,
                     type="primary" if active else "secondary",
                 ):
-                    if st.query_params.get("port") in ("sav", "hou", "sav-schedule", "sav-week", "hou-visits", "congestion"):
+                    if st.query_params.get("port") in ("tasks", "sav", "hou", "sav-schedule", "sav-week", "hou-visits", "congestion", "hou-yard"):
                         del st.query_params["port"]
                     st.session_state["gtms_active_module"] = item
                     st.rerun()
@@ -292,15 +296,88 @@ if module == hou_visits:
         reload(houston_evp)
     houston_evp.show_visits(is_admin(user))
     st.stop()
+def arrived_undelivered(rows):
+    arrival = pd.to_datetime(rows["ATA日期"], format="mixed", errors="coerce", utc=True)
+    empty = rows["实际送仓时间"].fillna("").astype(str).str.strip().str.lower().isin(["", "nat", "none", "nan", "null", "-"])
+    return rows.loc[arrival.le(pd.Timestamp.now(tz="UTC")) & empty].copy()
+
+
+def delivery_backlog(rows, name, non_us):
+    if name is not None:
+        area = rows["目的仓国家"].fillna("").astype(str).str.strip().replace("", "国家未填写") if non_us else rows["区域"]
+        rows = rows.loc[area.eq(name)]
+    result = arrived_undelivered(rows).sort_values("ATA日期_dt", kind="stable")
+    result["送柜进度"] = result["进口实际提箱时间_dt"].notna().map({True: "已提未送仓", False: "暂无提柜记录"})
+    return result
+
+
+def pending_numbers(rows):
+    pending = arrived_undelivered(rows)
+    country = pending["目的仓国家"].fillna("").astype(str).str.strip()
+    area = pending["目的仓物流区域"].fillna("").astype(str).str.strip()
+    pending["区域"] = (country.replace("", "国家未填写") + " · " + area.replace("", "区域未填写")).where(
+        ~country.map(is_us_country), area.map(region))
+    pending["箱号"] = pending["箱号"].fillna("").astype(str).str.upper().str.replace(r"\s+", "", regex=True)
+    return pending[["区域", "箱号"]]
+
+
+if module == "已到港未送达海柜导出":
+    from datetime import datetime as export_clock
+    from zoneinfo import ZoneInfo
+    st.title(module)
+    st.caption("按目的仓区域筛选全部历史记录。已有 ATA 且未登记实际送仓时间，包含已提柜在途海柜。")
+    with db_connect(DB) as conn:
+        rows = read_sql('SELECT "ATA日期","实际送仓时间","目的仓国家","目的仓物流区域","箱号" FROM containers', conn)
+    pending = pending_numbers(rows)
+    options = ["洛杉矶 LA/LB", "新泽西 NJ", "休斯顿 HOU", "萨凡纳 SAV", "芝加哥 CHI", "亚特兰大 ATL"]
+    options += sorted(set(pending["区域"]) - set(options))
+    chosen = st.multiselect("目的仓区域（可多选，留空为全球全部）", options)
+    if chosen:
+        pending = pending.loc[pending["区域"].isin(chosen)]
+    valid = pending["箱号"].str.fullmatch("[A-Z0-9][A-Z0-9-]*", na=False) & ~pending["箱号"].isin(["NAN", "NULL", "NONE", "NAT"])
+    if (~valid).any():
+        st.warning(f"{(~valid).sum()} 条记录缺少箱号或格式异常，已跳过。")
+    numbers = pending.loc[valid, ["箱号"]].drop_duplicates().sort_values("箱号")
+    st.metric("去重后海柜数", len(numbers))
+    if numbers.empty:
+        st.info("当前范围没有可导出的海柜号码。")
+    else:
+        stamp = export_clock.now(ZoneInfo("America/New_York")).strftime("%m%d%Y_%H%M")
+        st.download_button("下载海柜号码 CSV", numbers.to_csv(index=False, header=False, lineterminator="\r\n").encode("ascii"),
+                           file_name=f"vevr_available_{stamp}.csv", mime="text/csv")
+        st.caption("每行一个箱号，无表头。文件名使用清单生成时的美国东部时间。")
+        st.dataframe(numbers, hide_index=True, use_container_width=True)
+    st.stop()
+
+if module == "海柜释放及可提状态监控中心":
+    st.title(module)
+    port_choice = st.radio("监控港口", ["休斯顿港 · HOU", "萨凡纳港 · SAV"], horizontal=True, key="yard_port")
+    if port_choice == "萨凡纳港 · SAV":
+        from savannah_release_monitor import show as show_sav_yard
+        show_sav_yard(is_admin(user))
+    else:
+        from hou_yard import show
+        show(show_title=False)
+    st.stop()
 if module == hou_page:
     from houston_evp import show
-    show(is_admin(user))
+    from hou_ops import show as show_release_monitor
+    view = st.radio("休斯顿港口功能", ["单柜查询", "海柜释放监控", "历史与费用取证", "提还柜核验", "预约监控", "船期与产能", "码头效率", "同步与接口验证"], horizontal=True)
+    if view != "单柜查询":
+        show_release_monitor(is_admin(user),view)
+    else:
+        show(is_admin(user))
     st.stop()
 if module == gpa_page:
     import savannah_gpa
     if not hasattr(savannah_gpa, "previous_workdays"):
         reload(savannah_gpa)
-    savannah_gpa.show(is_admin(user))
+    from savannah_release_monitor import show as show_sav_release
+    sav_view = st.radio("萨凡纳港口功能", ["海柜查询", "海柜释放监控"], horizontal=True, key="sav_port_view")
+    if sav_view == "海柜释放监控":
+        show_sav_release(is_admin(user))
+    else:
+        savannah_gpa.show(is_admin(user))
     st.stop()
 if module == "系统使用情况分析":
     system_usage.show(user, APP_NAME)
@@ -334,7 +411,8 @@ def show_help_center(user, allowed_modules):
         ("美国码头拥堵监控", "美国码头拥堵监控", "查看 PNCT 官方闸口公告、历史繁忙程度和 PierTrucker 美国港区周转时间。"),
         ("美国萨凡纳船舶到港计划查询", "萨凡纳船舶到港计划", "查询 GPA 未来 28 天船期，按船名、航次和码头筛选并查看截收时间。"),
         ("美国休斯顿船舶到港计划查询", "休斯顿港口船舶访问计划", "查看 EVP 船期、活跃船舶、泊位与航司截收时间。"),
-        ("美国休斯顿港口海柜查询", "休斯顿港口海柜查询", "输入单个柜号查询 Port Houston 的码头状态、限制及时间记录。"),
+        ("海柜释放及可提状态监控中心","海柜释放及可提状态监控中心","切换休斯顿港和萨凡纳港，按航司、码头、放行状态及 LFD 筛选。"),
+        ("美国休斯顿港口海柜查询", "休斯顿港口海柜查询", "批量检查放行和 LFD，追溯事件、闸口、预约、船期与费用证据。"),
         ("美国萨凡纳港口海柜查询", "萨凡纳港口海柜状态查询", "输入 1–50 个柜号查询 GPA 可提状态，或查看已有缓存。所有用户每小时共享一次港口查询。"),
         ("货柜详细信息查询", "货柜详细信息查询", "通过页面查询条件定位货柜，核对排柜单号及箱号，查看运输节点及时间记录。排柜单号为业务唯一标识。"),
         ("美国港后供应商计划与执行管理", "美国港后供应商计划与执行管理", "维护或导入年度区域分配计划及产能，选择月份区间比较计划占比、实际占比和差额；各区域计划占比合计应为100%。"),
@@ -436,8 +514,25 @@ if page == "港前港后拖车供应商管理":
     show_drayage_suppliers(user)
     st.stop()
 
+if page == "定时任务管理中心":
+    from task_center import show as show_tasks
+    show_tasks(user)
+    st.stop()
+
 if page == "数据库连接状态":
     show_database_status(user, DB)
+    st.stop()
+
+if page == "港口API账号管理":
+    if not is_admin(user):
+        st.error("仅系统管理员可访问港口API账号管理。")
+        st.stop()
+    st.title("港口API账号管理")
+    st.caption("集中管理港口接口凭据；业务查询页面自动读取已保存的账号。")
+    import houston_evp
+    import savannah_gpa
+    houston_evp._configure(st, True, settings=True)
+    savannah_gpa.show_account_settings(True)
     st.stop()
 
 if page == "数据库备份中心":
@@ -995,6 +1090,19 @@ elif page == "运营总览":
                 with st.container(border=True, key=f"overview_inline_detail_{i}_render_todo_detail"):
                     render_todo_detail()
             st.caption("各类待办可能重叠；缺少节点记录需核实。")
+            backlog = delivery_backlog(scope, name, non_us_workbench)
+            place = name or ("非美国全部国家" if non_us_workbench else "全美")
+            st.markdown(f"#### 03 · 已到港未送仓货柜 · {place} · {len(backlog):,} 柜")
+            if backlog.empty:
+                st.info("当前区域没有已到港未送仓的货柜。")
+            else:
+                in_transit = int(backlog["进口实际提箱时间_dt"].notna().sum())
+                st.caption(f"暂无提柜记录 {len(backlog)-in_transit:,} 柜 ｜ 已提未送仓 {in_transit:,} 柜 ｜ 含跨月记录，不受上方 ETA 日期限制，按实际到港时间从早到晚排列。")
+                fields = ["箱号", "送柜进度", "ATA日期", "LFD", "进口实际提箱时间", "预计送仓时间",
+                          "目的仓", "港后拖车行", "目的仓国家", "目的仓物流区域", "排柜单号",
+                          "船公司", "实际船名", "实际航次", "ETA日期", "目的港/站卸柜日期", "实际还柜日期"]
+                st.dataframe(backlog[[field for field in fields if field in backlog]],
+                             hide_index=True, use_container_width=True, height=min(480, 42 + 35 * len(backlog)))
             selected_metric = st.session_state.get(selected_metric_key)
             if selected_metric is not None and 0 <= selected_metric < len(metric_masks):
                 detail_label, detail_mask = metric_masks[selected_metric]
@@ -1164,3 +1272,5 @@ else:
         finally:
             os.unlink(path)
     st.write("数据库记录数", len(df))
+
+

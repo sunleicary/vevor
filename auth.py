@@ -17,15 +17,15 @@ ROLES = ("系统管理员", "港后运营人员", "港后拖车商", "财务结�
 LEGACY_ROLES = {"管理员": "系统管理员", "运营人员": "港后运营人员", "只读用户": "海外仓运营人员"}
 # Stable permission IDs keep existing role grants and usage history intact.
 PORT_LABELS = {"萨凡纳港口海柜状态查询":"美国萨凡纳港口海柜查询","萨凡纳船舶到港计划":"美国萨凡纳船舶到港计划查询","休斯顿港口海柜查询":"美国休斯顿港口海柜查询","休斯顿港口船舶访问计划":"美国休斯顿船舶到港计划查询"}
-MENU_SCHEMA_VERSION = "3.2.0-24"
+MENU_SCHEMA_VERSION = "3.2.0-28"
 MODULES = {
     "运营监控": ["全球国际物流运营总览", "港口与铁路到站动态监控中心-美国", "美国码头拥堵监控", "港口与铁路到站动态监控中心-加拿大", "港口与铁路到站动态监控中心-澳洲", "港口与铁路到站动态监控中心-墨西哥", "港口与铁路到站动态监控中心-欧洲与英国", "港后LFD智能预警管理", "港后LFD智能预警管理-非美国"],
     "港后业务执行": ["港后运营工作台-美国", "港后运营工作台-非美国", "港后拖车商DO分配", "货柜详细信息查询", "港后运输协同执行中心", "电子POD签收管理中心"],
-    "全球港后数据中心": ["萨凡纳港口海柜状态查询", "萨凡纳船舶到港计划", "休斯顿港口海柜查询", "休斯顿港口船舶访问计划"],
+    "全球港后数据中心": ["已到港未送达海柜导出", "海柜释放及可提状态监控中心", "萨凡纳港口海柜状态查询", "萨凡纳船舶到港计划", "休斯顿港口海柜查询", "休斯顿港口船舶访问计划"],
     "计划与绩效分析": ["美国港后供应商计划与执行管理", "港后供应商绩效管理", "端到端国际物流时效分析"],
     "商务与费用结算": ["拖车行合同管理", "拖车行异常费用管理", "账期与费用结算管理"],
     "基础主数据管理": ["全球国家与业务区域管理", "全球港口与码头管理", "船司管理", "清关行管理", "海外仓主数据管理", "拖车行主数据管理"],
-    "系统管理": ["业务数据导入管理", "国际物流服务商KPI数据导入", "用户管理", "角色管理", "系统数据备份", "数据库连接状态管理", "系统使用情况分析", "帮助中心"],
+    "系统管理": ["业务数据导入管理", "国际物流服务商KPI数据导入", "用户管理", "角色管理", "系统数据备份", "数据库连接状态管理", "定时任务管理中心", "港口API账号管理", "系统使用情况分析", "帮助中心"],
 }
 ALL_MODULES = [name for group in MODULES.values() for name in group]
 SUPPLIER_PAGES = {
@@ -130,6 +130,18 @@ def ensure_roles():
                 SELECT DISTINCT role, ? FROM gtms_role_permissions WHERE role=? AND module IN (?,?)
                 ON CONFLICT (role,module) DO NOTHING""",
                 ("美国码头拥堵监控", "港后运营人员", "萨凡纳港口海柜状态查询","休斯顿港口海柜查询"))
+        if conn.execute("INSERT INTO gtms_menu_migrations(name) VALUES (?) ON CONFLICT DO NOTHING RETURNING name",
+                        ("hou_yard_release_v1",)).fetchone():
+            conn.execute("""INSERT INTO gtms_role_permissions(role,module)
+                SELECT role, ? FROM gtms_role_permissions WHERE module=? AND role=?
+                ON CONFLICT (role,module) DO NOTHING""",
+                ("海柜释放及可提状态监控中心","休斯顿港口海柜查询","港后运营人员"))
+        if conn.execute("INSERT INTO gtms_menu_migrations(name) VALUES (?) ON CONFLICT DO NOTHING RETURNING name",
+                        ("pending_export_v1",)).fetchone():
+            conn.execute("""INSERT INTO gtms_role_permissions(role,module)
+                SELECT role, ? FROM gtms_role_permissions WHERE module=? AND role=?
+                ON CONFLICT (role,module) DO NOTHING""",
+                ("已到港未送达海柜导出","海柜释放及可提状态监控中心","港后运营人员"))
         # Convert legacy roles without losing existing user accounts or password hashes.
         for old, new in LEGACY_ROLES.items():
             conn.execute("UPDATE users SET role=? WHERE role=?", (new, old))
@@ -485,3 +497,4 @@ def change_own_password(user):
                 conn.execute("UPDATE users SET salt=?, password_hash=?, updated_at=? WHERE username=?",
                              (salt, digest, datetime.now(timezone.utc).isoformat(), user["username"]))
             st.success("密码修改成功。")
+

@@ -1,0 +1,26 @@
+name: PNCT truck turns every four hours
+on:
+  schedule:
+    - cron: '0 */4 * * *'
+      timezone: America/New_York
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pnct-turns.yml', 'pnct_turns.py']
+permissions:
+  contents: read
+concurrency: pnct-turns
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install 'psycopg[binary,pool]>=3.2,<4' 'lxml>=5' 'pandas>=2.2'
+      - run: python3 task_center.py pnct-turns
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PIERTRUCKER_USERNAME: ${{ secrets.PIERTRUCKER_USERNAME }}
+          PIERTRUCKER_PASSWORD: ${{ secrets.PIERTRUCKER_PASSWORD }}

@@ -334,18 +334,19 @@ def load_credentials(st):
     return creds
 
 
-def show(admin):
+def show_account_settings(admin):
     import streamlit as st
-    st.title("美国萨凡纳港口海柜查询")
-    st.caption("SAV  /  Georgia Ports Authority · 进口重柜   ｜   GPA 不提供码头或航司 LFD")
+    if not admin:
+        return
     try:
         creds = load_credentials(st)
         if admin:
-            with st.expander("GPA 账号设置 · 仅管理员", expanded=not creds):
-                with st.form("sav_setup", clear_on_submit=True):
-                    name = st.text_input("Username", value="vevor")
-                    password = st.text_input("GPA 激活时设置的密码", type="password", autocomplete="off")
-                    secret = st.text_input("Client Secret", type="password", autocomplete="off")
+            with st.expander("GPA 账号设置 · 仅管理员", expanded=True):
+                with st.form("sav_setup", clear_on_submit=False):
+                    name = st.text_input("Username", value=creds[0] if creds else "vevor")
+                    password = st.text_input("GPA 激活时设置的密码", value=creds[1] if creds else "", type="password", autocomplete="off")
+                    secret = st.text_input("Client Secret", value=creds[2] if creds else "", type="password", autocomplete="off")
+                    st.caption("已保存的凭据自动填入；密码及密钥默认遮挡，可通过输入框的显示图标查看。")
                     if st.form_submit_button("验证并加密保存"):
                         new = [name.strip(), password, secret.strip()]
                         with diagnostics(st, admin, auth_only=True) as trace:
@@ -355,8 +356,20 @@ def show(admin):
                             db.execute("UPDATE gtms_gpa_state SET sealed=? WHERE id=1", (ciphertext,))
                         creds = new
                         st.success("认证成功，已保存。请在 15 秒后查柜。")
+    except LookupFailure as exc:
+        st.warning(str(exc))
+    except Exception:
+        st.error("GPA 账号验证或保存失败，请检查数据库及接口配置。")
+
+
+def show(admin):
+    import streamlit as st
+    st.title("美国萨凡纳港口海柜查询")
+    st.caption("SAV  /  Georgia Ports Authority · 进口重柜   ｜   GPA 不提供码头或航司 LFD")
+    try:
+        creds = load_credentials(st)
         if not creds:
-            st.info("请管理员先配置 GPA 账号。可查询已有缓存。")
+            st.info("请管理员在系统管理 → 港口API账号管理配置 GPA 账号。可查询已有缓存。")
         mode = st.radio("查询方式", ["按柜号查询", "前三个工作日海柜历史动态"], index=int(st.query_params.get("port") == "sav-week"), horizontal=True, key="sav_lookup_mode")
         if mode == "前三个工作日海柜历史动态":
             show_weekly(st, creds)
@@ -509,7 +522,7 @@ def show_schedule(admin):
         try:
             creds = load_credentials(st)
             if not creds:
-                raise LookupFailure("请管理员在美国萨凡纳港口海柜查询页配置 GPA 账号。")
+                raise LookupFailure("请管理员在系统管理 → 港口API账号管理配置 GPA 账号。")
             with st.spinner("正在获取 GPA 船期…"):
                 rows = vessel_schedule(creds, trace)
             if rows:

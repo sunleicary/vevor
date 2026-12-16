@@ -34,6 +34,13 @@ def fetch(email,password):
         with client.open(req,timeout=18) as r:
             return safe(r.geturl()),html.fromstring(r.read().decode('utf8','replace'))
     url,doc=read(PAGE)
+    def has_turns(page):
+        try:
+            return bool(parse(page,datetime.now(ET))[0])
+        except Problem:
+            return False
+    if has_turns(doc):
+        return doc
     forms=doc.xpath('//form[.//input[@type="password"]]')
     if forms:
         f=forms[0]
@@ -47,11 +54,16 @@ def fetch(email,password):
                 raise Problem('登录表单变化')
             fields[inputs[0].get('name')]=val if val is not None else inputs[0].get('value','Log in')
         url,doc=read(action,fields)
+        if has_turns(doc):
+            return doc
         if doc.xpath('//input[@type="password"]'):
+            message=' '.join(doc.xpath('//*[contains(@class,"validation-summary-errors") or contains(@class,"field-validation-error")]//text()')).lower()
+            if 'invalid login' in message or 'incorrect password' in message:
+                raise Problem('网站明确拒绝登录，请核对注册邮箱及密码')
             raise Problem('登录未通过，请核对账号或人工验证')
         if urlsplit(url).path.lower().rstrip('/')!='/place/njpnct':
             url,doc=read(PAGE)
-    if doc.xpath('//input[@type="password"]'):
+    if not has_turns(doc) and doc.xpath('//input[@type="password"]'):
         raise Problem('未获得码头访问权限')
     return doc
 
@@ -137,7 +149,7 @@ def collect(connect,email=None,password=None,run_key=None):
 def panel(st,connect,admin):
     import pandas as pd
     st.markdown('#### PNCT 卡车周转时间 · [PierTrucker](https://piertrucker.com/Place/NJPNCT)')
-    st.caption('每两小时自动同步一次（美东时间偶数整点），重复样本不重复计入。')
+    st.caption('每 4 小时自动同步一次（美东时间 00:00、04:00、08:00、12:00、16:00、20:00），重复样本不重复计入。')
     if admin and st.button('立即同步 PNCT 周转记录'):
         def secret(k):
             try:
@@ -189,6 +201,7 @@ if __name__=='__main__':
             if not entry or entry[0]!=status:
                 raise RuntimeError("PNCT sync log verification failed")
             print("PNCT run verified",entry[1],status)
+            print("本轮新增",db.execute("SELECT count(*) FROM gtms_pnct_turns WHERE captured=(SELECT stamp FROM gtms_pnct_turn_runs WHERE run_key=?)",(key,)).fetchone()[0])
             if not entry[1]:
                 print("::warning::PNCT 无新增可用采集结果，请检查同步状态")
     finally:

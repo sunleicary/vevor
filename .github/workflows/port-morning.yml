@@ -1,0 +1,45 @@
+name: US port morning snapshot
+on:
+  schedule:
+    - cron: '0 10 * * *'
+      timezone: America/New_York
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['pnct_daily.txt']
+permissions:
+  contents: read
+concurrency: port-morning
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install 'psycopg[binary,pool]>=3.2,<4' 'lxml>=5' 'pandas>=2.2'
+      - run: python3 task_center.py port-morning
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Verify PNCT records in TMS
+        if: always()
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from datetime import datetime
+          from port_morning import ET, read
+          from db_backend import connect, _pool, database_url
+          day = datetime.now(ET).date().isoformat()
+          try:
+              with connect(None) as db:
+                  item = next((v for d, _, v, _ in read(db, 'PNCT') if d == day), None)
+              if item:
+                  print('PNCT database verified', day, item['time'], item['level'])
+              else:
+                  print('::warning::No verified PNCT bulletin for', day)
+          finally:
+              _pool(database_url()).close()
+          PY

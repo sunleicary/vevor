@@ -82,7 +82,7 @@ def _save(client, secret, replace):
                    "ON CONFLICT (id) " + conflict, (sealed,))
 
 
-def _configure(st, admin):
+def _configure(st, admin, settings=False):
     from cryptography.fernet import InvalidToken
     locked = False
     try:
@@ -94,7 +94,7 @@ def _configure(st, admin):
     except Exception:
         st.error("暂时无法读取休斯顿港凭据，请检查数据库配置。")
         return None
-    if admin:
+    if admin and settings:
         with st.expander("管理员 · 休斯顿港账号设置", expanded=not saved):
             st.caption("验证通过后加密保存，授权运营人员可直接查柜。更换加密来源后需重新保存。")
             with st.form("houston_credentials", clear_on_submit=True):
@@ -125,8 +125,8 @@ def _configure(st, admin):
                 return [client.strip(), secret.strip()]
         except (FileNotFoundError, ValueError):
             pass
-    if not admin:
-        st.info("请管理员先配置休斯顿港账号。")
+    if not settings:
+        st.info("请管理员在系统管理 → 港口API账号管理中配置休斯顿港账号。")
     return None
 
 
