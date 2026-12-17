@@ -13,6 +13,26 @@ FIELDS = ["排柜单号","目的仓","实际送货仓","目的仓物流区域","
           "进口实际提箱时间","约仓时间","实际送仓时间","实际到海外仓日期",
           "实际还柜日期","预计还柜时间","还箱地点","进口查验开始日期","进口查验完成日期","港后内部备注","ATD日期","卸货港ETA日期","卸货港ATA日期","ETDDATE","ETA（计算）", "始发港口", "是否退运", "出口实际提箱日期", "装柜完成时间", "进港时间", "实际提空柜日期-车队", "实际提空柜日期-海外仓", "到仓时间-海外仓"]
 
+def record_import(conn, count):
+    from datetime import datetime, timezone
+    conn.execute("""CREATE TABLE IF NOT EXISTS gtms_business_imports (
+        imported_utc TEXT NOT NULL, row_count INTEGER NOT NULL)""")
+    conn.execute("INSERT INTO gtms_business_imports(imported_utc,row_count) VALUES(?,?)",
+                 (datetime.now(timezone.utc).isoformat(), count))
+
+
+def recent_imports(conn):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    check = ("SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='gtms_business_imports'"
+             if is_neon() else "SELECT 1 FROM sqlite_master WHERE type='table' AND name='gtms_business_imports'")
+    if not conn.execute(check).fetchone():
+        return []
+    rows = conn.execute("SELECT imported_utc,row_count FROM gtms_business_imports ORDER BY imported_utc DESC LIMIT 20").fetchall()
+    return [{"导入时间（美东）": datetime.fromisoformat(r[0]).astimezone(ZoneInfo("America/New_York")).strftime("%Y-%m-%d %H:%M:%S %Z"),
+             "导入行数": r[1]} for r in rows]
+
+
 def load(path):
     # Import into a temporary DB first; never destroy the existing database on failure.
     fd, temp_db = tempfile.mkstemp(suffix=".importing", dir=os.path.dirname(DB) or ".")
@@ -95,6 +115,7 @@ def load(path):
                         if not chunk:
                             break
                         target.executemany(statement, [tuple(row) for row in chunk])
+                    record_import(target, count)
         finally:
             if os.path.exists(temp_db):
                 os.remove(temp_db)
@@ -117,6 +138,7 @@ def replace_container_table(temp_db, columns):
         target.execute('CREATE UNIQUE INDEX idx_order_no ON containers("排柜单号")')
         target.execute('CREATE INDEX idx_container_no ON containers("箱号")')
         target.execute('CREATE INDEX idx_region ON containers("目的仓物流区域")')
+        record_import(target, target.execute("SELECT COUNT(*) FROM containers").fetchone()[0])
 
 
 if __name__ == "__main__":

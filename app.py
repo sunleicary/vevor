@@ -53,7 +53,7 @@ import intelligent_operations
 for dependency, release_attribute in (
     (monthly_capacity, "ALLOCATION_ALIAS_VERSION"),
     (postport_do_assignment, "read_assignments"),
-    (import_data, "replace_container_table"),
+    (import_data, "recent_imports"),
     (intelligent_operations, "show_supplier_pickup_performance"),
 ):
     if not hasattr(dependency, release_attribute):
@@ -601,6 +601,13 @@ if page == "数据管理":
             has_containers = conn.execute(
                 ("SELECT 1 FROM information_schema.tables WHERE table_schema=\'public\' AND table_name=\'containers\'" if is_neon() else "SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=\'containers\'")
             ).fetchone()
+            history = import_data.recent_imports(conn)
+            if history:
+                st.write("最近成功导入时间（美东）", history[0]["导入时间（美东）"])
+                with st.expander("最近 20 次业务数据导入记录"):
+                    st.dataframe(history, hide_index=True, use_container_width=True)
+            else:
+                st.caption("暂无成功导入时间记录，下次成功导入后开始显示。")
             if has_containers:
                 st.metric("当前数据库记录数", conn.execute("SELECT COUNT(*) FROM containers").fetchone()[0])
             else:
