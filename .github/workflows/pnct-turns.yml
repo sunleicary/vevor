@@ -1,12 +1,8 @@
-name: PNCT truck turns every four hours
+name: PNCT truck turns every 72 hours
 on:
   schedule:
-    - cron: '0 */4 * * *'
-      timezone: America/New_York
+    - cron: '0 5 * * *' # Daily UTC check; task_center gates collection every 72 hours
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/pnct-turns.yml', 'pnct_turns.py']
 permissions:
   contents: read
 concurrency: pnct-turns

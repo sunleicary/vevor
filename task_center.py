@@ -10,7 +10,7 @@ ROOT = 'https://github.com/sunleicary/vevor/actions/'
 # name, script, timezone, default first hour, minute, supported intervals
 JOBS = {
     'port-morning': ('美国港区周转及 PNCT 公告','port_morning.py',ET,10,0,(24,)),
-    'pnct-turns': ('PNCT 卡车周转','pnct_turns.py',ET,0,0,(4,8,12,24)),
+    'pnct-turns': ('PNCT 卡车周转','pnct_turns.py',UTC,5,0,(72,)),
     'hou-sync': ('休斯顿综合运营','hou_ops.py',UTC,0,7,(4,8,12,24)),
     'hou-yard': ('休斯顿海柜释放','hou_yard.py',UTC,0,0,(8,24)),
     'sav-yard': ('萨凡纳海柜释放检查','savannah_release_monitor.py',UTC,0,17,(1,2,4,8,12,24)),
@@ -21,6 +21,8 @@ def slot(key, instant, interval, forward=False):
     _,_,zone,start,minute,_ = JOBS[key]
     t = instant.astimezone(zone)
     today = t.replace(hour=start,minute=minute,second=0,microsecond=0)
+    if key == "pnct-turns":
+        today = datetime(2026, 12, 18, 5, tzinfo=UTC)
     index = (t-today)//timedelta(hours=interval)
     return (today+timedelta(hours=(index+int(forward))*interval)).astimezone(ET)
 
@@ -37,12 +39,16 @@ def schema(db):
 
 def config(db,key):
     row=db.execute("SELECT enabled,hours FROM gtms_job_config WHERE job=?",(key,)).fetchone()
+    if key == "pnct-turns":
+        return (row[0] if row else True, JOBS[key][-1][0])
     return (row[0],row[1]) if row else (True,JOBS[key][-1][0])
 
 
 def eligible(key,event,instant,enabled,hours):
     if event!='schedule':
         return True
+    if key == "pnct-turns":
+        return enabled and slot(key,instant,24)==slot(key,instant,JOBS[key][-1][0])
     return enabled and slot(key,instant,JOBS[key][-1][0])==slot(key,instant,hours)
 
 

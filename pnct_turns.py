@@ -30,7 +30,7 @@ def fetch(email,password):
     client=build_opener(LocalRedirect(),HTTPCookieProcessor())
     def read(url,form=None):
         req=Request(safe(url),urlencode(form).encode() if form else None,
-                    headers={'User-Agent':'VevorGtms/1.0','Accept-Language':'en-US'})
+                    headers={'User-Agent':'VevorTms/1.0','Accept-Language':'en-US'})
         with client.open(req,timeout=18) as r:
             return safe(r.geturl()),html.fromstring(r.read().decode('utf8','replace'))
     url,doc=read(PAGE)
@@ -149,7 +149,7 @@ def collect(connect,email=None,password=None,run_key=None):
 def panel(st,connect,admin):
     import pandas as pd
     st.markdown('#### PNCT 卡车周转时间 · [PierTrucker](https://piertrucker.com/Place/NJPNCT)')
-    st.caption('每 4 小时自动同步一次（美东时间 00:00、04:00、08:00、12:00、16:00、20:00），重复样本不重复计入。')
+    st.caption('每 72 小时自动同步一次（美东冬令时 00:00、夏令时 01:00），重复样本不重复计入。')
     if admin and st.button('立即同步 PNCT 周转记录'):
         def secret(k):
             try:
