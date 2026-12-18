@@ -16,6 +16,65 @@ def export(df,key,name):
 
 LFD_SCHEMA_VERSION = 3
 
+def _lfd_detail(scope, labels, dimension, status):
+    risk = scope[scope["预警"].isin(labels)]
+    detail=scope if status=="全部待提柜" else risk if status=="全部风险" else risk[risk["预警"].eq(status)]
+    detail=detail.assign(_priority=detail["预警"].map({v:i for i,v in enumerate(labels)})).sort_values(["_priority","距LFD天数"],na_position="last")
+    time_fields = {"ETA": "ETA日期", "ATA": "ATA日期", "实际卸柜时间": "目的港/站卸柜日期", "进口实际提箱时间": "进口实际提箱时间"}
+    for label, source in time_fields.items():
+        detail[label] = detail[source] if source in detail else ""
+    columns=[c for c in ["排柜单号","箱号",dimension,"港后拖车行","ETA","ATA","实际卸柜时间","进口实际提箱时间","LFD","距LFD天数","预警"] if c in detail]
+    return detail[columns]
+
+
+# Total, overdue, today, tomorrow, days 2–3, missing LFD.
+LFD_COLORS = ["#1856AB", "#B41D42", "#B54708", "#6941B7", "#007568", "#526079"]
+
+
+def _lfd_cards(scope, labels, dimension, suffix):
+    key = "lfd_open" + suffix
+    titles = ["已卸柜未提柜"] + labels
+    def toggle(label):
+        st.session_state[key] = None if st.session_state.get(key) == label else label
+
+    selected = st.session_state.get(key)
+    css = []
+    for i, (column, title) in enumerate(zip(st.columns(6), titles)):
+        count = len(scope) if i == 0 else int(scope["预警"].eq(title).sum())
+        widget = f"lfd_tile{suffix}_{i}"
+        color = LFD_COLORS[i] if count else "#64748B"
+        active = selected == title and count > 0
+        shadow = "inset 0 0 0 3px white, 0 0 0 2px " + color if active else "0 2px 5px #0f172a18"
+        css.append(f"""
+        .st-key-{widget} button {{
+            min-height: 98px; border: 1px solid {color} !important;
+            border-radius: 12px; background: {color} !important; color: white !important;
+            box-shadow: {shadow}; transition: filter .15s ease;
+        }}
+        .st-key-{widget} button:not(:disabled):hover {{filter:brightness(.91);}}
+        .st-key-{widget} button p {{margin:0; font-size:14px; font-weight:600; color:white !important;}}
+        .st-key-{widget} button strong {{color:white !important; display:block; font-size:28px; line-height:1.35; font-weight:700;}}
+        """)
+        column.button(f"{title} **{count:,}**", key=widget, use_container_width=True,
+                      disabled=not count, on_click=toggle, args=(title,))
+    st.markdown("<style>" + "".join(css) + "</style>", unsafe_allow_html=True)
+    if selected not in titles:
+        return
+    status = "全部待提柜" if selected == titles[0] else selected
+    rows = _lfd_detail(scope, labels, dimension, status)
+    if rows.empty:
+        st.session_state[key] = None
+        return
+    with st.container(border=True):
+        heading, download, close = st.columns([5, 2, 1], vertical_alignment="center")
+        heading.markdown(f"#### {selected} · {len(rows):,} 柜")
+        download.download_button("导出明细 CSV", rows.to_csv(index=False).encode("utf-8-sig"),
+                                 file_name="LFD_" + selected.replace("/", "_") + ".csv",
+                                 mime="text/csv", key="lfd_card_csv"+suffix, use_container_width=True)
+        close.button("收起", key="lfd_close"+suffix, on_click=toggle, args=(selected,), use_container_width=True)
+        st.dataframe(rows, hide_index=True, use_container_width=True, height=min(360, 40+36*len(rows)))
+
+
 def show_intelligent_lfd(df, non_us=False):
     dimension = "目的仓国家" if non_us else "区域"
     dimension_label = "国家" if non_us else "区域"
@@ -86,11 +145,9 @@ def show_intelligent_lfd(df, non_us=False):
         scope = scope.loc[in_range].copy()
         st.caption(f"ETA范围含起止日；缺少有效ETA的待提柜 {missing_eta} 柜未纳入当前统计。")
     st.subheader("LFD运营驾驶舱")
-    st.caption("统计已卸柜且无实际提柜或后续完成记录的货柜；可在下方按风险等级筛选明细。")
-    status_key = "int_lfd_dashboard_status"
-    for col,label in zip(st.columns(6),["已卸柜未提柜"]+labels):
-        count = len(scope) if label=="已卸柜未提柜" else int(scope["预警"].eq(label).sum())
-        col.metric(label,f"{count:,}")
+    st.caption(f"美东日期 {today:%Y-%m-%d} · {region} · {supplier} · 点击指标查看明细，再次点击收起")
+    status_key = "int_lfd_dashboard_status" + suffix
+    _lfd_cards(scope, labels, dimension, suffix)
     if supplier != "全部" and scope.empty:
         st.info(f"{supplier} 在所选{dimension_label}有业务记录，当前 ETA 范围内无已卸柜待提柜记录。")
         return
@@ -102,14 +159,19 @@ def show_intelligent_lfd(df, non_us=False):
     with left:
         st.markdown("#### "+dimension_label+"LFD风险分布")
         chart_data=summary[labels[:4]].rename_axis(dimension).reset_index().melt(id_vars=dimension,var_name="风险",value_name="柜量")
-        bars=alt.Chart(chart_data).mark_bar().encode(x=alt.X(dimension+":N",title=dimension_label),y=alt.Y("柜量:Q",stack="zero"),color=alt.Color("风险:N",scale=alt.Scale(domain=labels[:4],range=["#991b1b","#dc2626","#ea580c","#eab308"])),tooltip=[dimension,"风险","柜量"])
+        bars=alt.Chart(chart_data).mark_bar().encode(x=alt.X(dimension+":N",title=dimension_label),y=alt.Y("柜量:Q",stack="zero"),color=alt.Color("风险:N",scale=alt.Scale(domain=labels[:4],range=LFD_COLORS[1:5])),tooltip=[dimension,"风险","柜量"])
         numbers=bars.mark_text(dy=-2,color="white").encode(y=alt.Y("柜量:Q",stack="center"),text=alt.Text("柜量:Q",format="d")).transform_filter(alt.datum["柜量"]>0)
         st.altair_chart(bars+numbers,use_container_width=True)
     with right:
         st.markdown("#### 未来7天LFD到期趋势")
         trend=pd.DataFrame({"日期":[str(pd.Timestamp(today).date()+pd.Timedelta(days=i)) for i in range(7)],"柜量":[int(scope["距LFD天数"].eq(i).sum()) for i in range(7)]})
-        bars=alt.Chart(trend).mark_bar(color="#477bb5").encode(x=alt.X("日期:N",sort=None),y="柜量:Q",tooltip=["日期","柜量"])
-        st.altair_chart(bars+bars.mark_text(dy=-8).encode(text="柜量:Q"),use_container_width=True)
+        trend["时段"] = [labels[1], labels[2], labels[3], labels[3]] + ["未来4–6天"] * 3
+        base = alt.Chart(trend).encode(x=alt.X("日期:N",sort=None), y="柜量:Q")
+        bars = base.mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4).encode(
+            color=alt.Color("时段:N", scale=alt.Scale(domain=labels[1:4]+["未来4–6天"],
+                            range=LFD_COLORS[2:5]+[LFD_COLORS[0]]), legend=None),
+            tooltip=["日期","时段","柜量"])
+        st.altair_chart(bars+base.mark_text(dy=-8).encode(text="柜量:Q"),use_container_width=True)
     st.markdown("#### 各"+dimension_label+"LFD风险明细")
     st.dataframe(summary.rename_axis(dimension).reset_index(),hide_index=True,use_container_width=True)
     export(summary.rename_axis(dimension).reset_index(),"lfd_dashboard_summary","LFD风险汇总.csv")
@@ -123,12 +185,8 @@ def show_intelligent_lfd(df, non_us=False):
         st.caption("暂无明确到期风险供应商。")
     st.subheader("风险货柜与批量催办")
     status=st.selectbox("风险等级",["全部风险","全部待提柜"]+labels,key=status_key)
-    detail=scope if status=="全部待提柜" else risk if status=="全部风险" else risk[risk["预警"].eq(status)]
-    detail=detail.assign(_priority=detail["预警"].map({v:i for i,v in enumerate(labels)})).sort_values(["_priority","距LFD天数"],na_position="last")
-    time_fields = {"ETA": "ETA日期", "ATA": "ATA日期", "实际卸柜时间": "目的港/站卸柜日期", "进口实际提箱时间": "进口实际提箱时间"}
-    for label, source in time_fields.items():
-        detail[label] = detail[source] if source in detail else ""
-    columns=[c for c in ["排柜单号","箱号",dimension,"港后拖车行","ETA","ATA","实际卸柜时间","进口实际提箱时间","LFD","距LFD天数","预警"] if c in detail]
+    detail = _lfd_detail(scope, labels, dimension, status)
+    columns = list(detail.columns)
     st.caption("已记录实际提箱或后续完成节点的货柜不纳入当前风险清单，因此实际提箱时间通常为空。")
     st.dataframe(detail[columns],hide_index=True,use_container_width=True)
     export(detail[columns],"int_lfd_csv","智能LFD预警.csv")

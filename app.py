@@ -54,7 +54,7 @@ for dependency, release_attribute in (
     (monthly_capacity, "ALLOCATION_ALIAS_VERSION"),
     (postport_do_assignment, "read_assignments"),
     (import_data, "recent_imports"),
-    (intelligent_operations, "show_supplier_pickup_performance"),
+    (intelligent_operations, "_lfd_cards"),
 ):
     if not hasattr(dependency, release_attribute):
         reload(dependency)
