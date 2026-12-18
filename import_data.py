@@ -7,7 +7,8 @@ import sys
 from lxml import etree
 
 DB = os.path.join(os.path.dirname(__file__), "port_ops.db")
-FIELDS = ["排柜单号","目的仓","实际送货仓","目的仓物流区域","目的仓国家","ATA日期","目的港/站卸柜日期", "目的港预计卸柜时间",
+from non_us_clearance import header_map
+FIELDS = ["进口查验类型","是否进口查验","进口查验跟进状态","DO发送时间","排柜单号","目的仓","实际送货仓","目的仓物流区域","目的仓国家","ATA日期","目的港/站卸柜日期", "目的港预计卸柜时间",
           "货代","清关行","港前拖车行","卸货港","卸货码头","目的港码头","码头","Terminal","目的地","船公司","实际船名","实际航次","ETA日期",
           "箱号","MB/L No.","港后拖车行","LFD","可提柜时间","海关放行时间","清关完成时间",
           "进口实际提箱时间","约仓时间","实际送仓时间","实际到海外仓日期",
@@ -52,11 +53,15 @@ def load(path):
             cells = el.xpath("./th|./td")
             if cols is None:
                 cols = ["".join(c.itertext()).strip() for c in cells]
+                mapping = header_map(cols)
                 el.clear()
                 continue
             if len(cells) == len(cols):
                 values = ["".join(c.itertext()).strip() for c in cells]
                 row = dict(zip(cols, values))
+                # SQL NULL means absent header, empty string means blank cell.
+                for field, source in mapping.items():
+                    row[field] = row.get(source)
                 if any(row.get(f, "").strip() for f in ("箱号", "排柜单号")):
                     order_no = row.get("排柜单号", "").strip()
                     if not order_no:

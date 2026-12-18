@@ -966,15 +966,23 @@ elif page == "运营总览":
                 ("LFD三天内", z["风险"].eq("LFD 3天内")),
                 ("到港/站未记录提柜", arrived & ~picked),
             ]
+            from non_us_clearance import clearance_masks
+            masks, missing_clearance = clearance_masks(z, discharged)
+            metric_masks.extend(zip(("查验待放行", "卸柜待清关"), masks))
             selected_metric_key = f"overview_selected_metric_{module}_{i}"
-            st.markdown("#### 01 · 货柜运营总览")
+            st.markdown("#### 01 · 港后运营总览")
             st.caption("颜色说明：🔴 超期/紧急风险 · 🟠 预警/待核实 · 🔵 正常运营/今日执行 · 🟢 已完成节点 · 灰色 无待办或无记录")
-            metric_groups = [list(range(len(metric_masks)))]
+            metric_order = [0, 1, 2, 9, 10, 4, 5, 6, 3, 7, 8]
+            if missing_clearance:
+                st.warning("部分状态待补数据。请核对台账表头并重新导入：" + "、".join(missing_clearance))
             def render_overview_cards(indices):
                 for col, metric_idx in zip(st.columns(len(indices)), indices):
                     label, mask = metric_masks[metric_idx]
+                    if mask is None:
+                        col.button(label + "\n\n待补数据", disabled=True, key=f"missing_{i}_{metric_idx}", use_container_width=True)
+                        continue
                     count = int(mask.sum())
-                    tone = {3: "critical", 7: "warning", 8: "warning", 4: "success", 5: "success", 6: "success"}.get(metric_idx, "normal")
+                    tone = {9: "critical", 10: "warning", 3: "critical", 7: "warning", 8: "warning", 4: "success", 5: "success", 6: "success"}.get(metric_idx, "normal")
                     with col:
                         if st.button(f"{label}\n\n**{count:,}**", key=f"overview_metric_{i}_{metric_idx}_{tone}",
                                      help=f"点击查看「{label}」的 {count:,} 条货柜记录",
@@ -983,8 +991,22 @@ elif page == "运营总览":
                             st.session_state[selected_metric_key] = (
                                 None if st.session_state.get(selected_metric_key) == metric_idx else metric_idx
                             )
-            for indices in metric_groups:
-                render_overview_cards(indices)
+            st.markdown("""
+            <style>
+            .st-key-port_metric_row [data-testid="stHorizontalBlock"] {
+                flex-wrap: nowrap !important;
+                overflow-x: auto;
+                gap: 8px !important;
+                padding-bottom: 4px;
+            }
+            .st-key-port_metric_row [data-testid="stHorizontalBlock"] > div {
+                flex: 1 0 126px !important;
+                min-width: 126px !important;
+            }
+            </style>
+            """, unsafe_allow_html=True)
+            with st.container(key="port_metric_row"):
+                render_overview_cards(metric_order)
             st.markdown("#### 02 · 我的待办")
             import operations_cockpit
             from datetime import datetime
@@ -1111,17 +1133,23 @@ elif page == "运营总览":
                 st.dataframe(backlog[[field for field in fields if field in backlog]],
                              hide_index=True, use_container_width=True, height=min(480, 42 + 35 * len(backlog)))
             selected_metric = st.session_state.get(selected_metric_key)
-            if selected_metric is not None and 0 <= selected_metric < len(metric_masks):
+            if selected_metric is not None and 0 <= selected_metric < len(metric_masks) and metric_masks[selected_metric][1] is not None:
                 detail_label, detail_mask = metric_masks[selected_metric]
                 detail_rows = z.loc[detail_mask].copy()
                 def render_metric_detail():
                     header_col, close_col = st.columns([5, 1])
-                    header_col.markdown(f"#### 📋 {detail_label} · {len(detail_rows):,} 柜")
+                    unit = "条" if selected_metric in (9, 10) else "柜"
+                    header_col.markdown(f"#### 📋 {detail_label} · {len(detail_rows):,} {unit}")
                     if close_col.button("收起明细", key=f"overview_metric_close_{i}"):
                         st.session_state[selected_metric_key] = None
                         st.rerun()
                     st.caption("明细受当前区域、拖车商及 ETA 范围筛选影响；缺少提柜记录不代表确认未提柜。")
-                    grid(detail_rows, key=f"metric_detail_{i}_{selected_metric}", height=280)
+                    if selected_metric in (9, 10):
+                        from non_us_clearance import clearance_detail
+                        st.caption(f"共 {len(detail_rows)} 条排柜记录，涉及 {detail_rows['箱号'].nunique()} 个不同箱号。排除无箱号和已送仓记录。等待天数自卸柜日起算，查验等待天数自查验开始日起算。")
+                        st.dataframe(clearance_detail(detail_rows, today, selected_metric == 9), hide_index=True, use_container_width=True, height=340)
+                    else:
+                        grid(detail_rows, key=f"metric_detail_{i}_{selected_metric}", height=280)
                 with st.container(border=True, key=f"overview_inline_detail_{i}_render_metric_detail"):
                     render_metric_detail()
 
@@ -1279,5 +1307,3 @@ else:
         finally:
             os.unlink(path)
     st.write("数据库记录数", len(df))
-
-
