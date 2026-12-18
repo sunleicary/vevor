@@ -968,7 +968,7 @@ elif page == "运营总览":
                 ("到港/站未记录提柜", arrived & ~picked),
             ]
             from non_us_clearance import clearance_masks
-            masks, missing_clearance = clearance_masks(z, discharged)
+            masks, missing_clearance = clearance_masks(z, discharged, non_us=non_us_workbench)
             metric_masks.extend(zip(("查验待放行", "卸柜待清关"), masks))
             selected_metric_key = f"overview_selected_metric_{module}_{i}"
             st.markdown("#### 01 · 港后运营总览")
@@ -1008,6 +1008,29 @@ elif page == "运营总览":
             """, unsafe_allow_html=True)
             with st.container(key="port_metric_row"):
                 render_overview_cards(metric_order)
+            selected_metric = st.session_state.get(selected_metric_key)
+            if selected_metric is not None and 0 <= selected_metric < len(metric_masks) and metric_masks[selected_metric][1] is not None:
+                detail_label, detail_mask = metric_masks[selected_metric]
+                detail_rows = z.loc[detail_mask].copy()
+                def render_metric_detail():
+                    header_col, close_col = st.columns([5, 1])
+                    unit = "条" if selected_metric in (9, 10) else "柜"
+                    header_col.markdown(f"#### 📋 {detail_label} · {len(detail_rows):,} {unit}")
+                    if close_col.button("收起明细", key=f"overview_metric_close_{i}"):
+                        st.session_state[selected_metric_key] = None
+                        st.rerun()
+                    st.caption("明细受当前区域、拖车商及 ETA 范围筛选影响；缺少提柜记录不代表确认未提柜。")
+                    if selected_metric in (9, 10):
+                        from non_us_clearance import clearance_detail
+                        if selected_metric == 9:
+                            st.caption(f"共 {len(detail_rows)} 条排柜记录，涉及 {detail_rows['箱号'].nunique()} 个不同箱号。统计口径：进口查验类型非空，且进口查验完成日期、清关完成日期、DO发送日期中至少一项为空。")
+                        else:
+                            st.caption(f"共 {len(detail_rows)} 条排柜记录，涉及 {detail_rows['箱号'].nunique()} 个不同箱号。排除无箱号和已送仓记录。等待天数自卸柜日起算，查验等待天数自查验开始日起算。")
+                        st.dataframe(clearance_detail(detail_rows, today, selected_metric == 9, non_us=non_us_workbench), hide_index=True, use_container_width=True, height=340)
+                    else:
+                        grid(detail_rows, key=f"metric_detail_{i}_{selected_metric}", height=280)
+                with st.container(border=True, key=f"overview_inline_detail_{i}_render_metric_detail"):
+                    render_metric_detail()
             st.markdown("#### 02 · 我的待办")
             import operations_cockpit
             from datetime import datetime
@@ -1133,26 +1156,7 @@ elif page == "运营总览":
                           "船公司", "实际船名", "实际航次", "ETA日期", "目的港/站卸柜日期", "实际还柜日期"]
                 st.dataframe(backlog[[field for field in fields if field in backlog]],
                              hide_index=True, use_container_width=True, height=min(480, 42 + 35 * len(backlog)))
-            selected_metric = st.session_state.get(selected_metric_key)
-            if selected_metric is not None and 0 <= selected_metric < len(metric_masks) and metric_masks[selected_metric][1] is not None:
-                detail_label, detail_mask = metric_masks[selected_metric]
-                detail_rows = z.loc[detail_mask].copy()
-                def render_metric_detail():
-                    header_col, close_col = st.columns([5, 1])
-                    unit = "条" if selected_metric in (9, 10) else "柜"
-                    header_col.markdown(f"#### 📋 {detail_label} · {len(detail_rows):,} {unit}")
-                    if close_col.button("收起明细", key=f"overview_metric_close_{i}"):
-                        st.session_state[selected_metric_key] = None
-                        st.rerun()
-                    st.caption("明细受当前区域、拖车商及 ETA 范围筛选影响；缺少提柜记录不代表确认未提柜。")
-                    if selected_metric in (9, 10):
-                        from non_us_clearance import clearance_detail
-                        st.caption(f"共 {len(detail_rows)} 条排柜记录，涉及 {detail_rows['箱号'].nunique()} 个不同箱号。排除无箱号和已送仓记录。等待天数自卸柜日起算，查验等待天数自查验开始日起算。")
-                        st.dataframe(clearance_detail(detail_rows, today, selected_metric == 9), hide_index=True, use_container_width=True, height=340)
-                    else:
-                        grid(detail_rows, key=f"metric_detail_{i}_{selected_metric}", height=280)
-                with st.container(border=True, key=f"overview_inline_detail_{i}_render_metric_detail"):
-                    render_metric_detail()
+
 
 
 elif page == "货柜查询":
