@@ -173,7 +173,11 @@ def show_postport_diagnosis(period):
 def show_transit_time(data, region_fn, us_fn, include_return=False):
     metrics = METRICS + (["送仓至还空时效", "港后完整作业时效", "全生命周期时效"] if include_return else [])
     main_metric = "全生命周期时效" if include_return else "全程时效"
-    st.title("端到端国际物流时效分析" if include_return else "美国全链路运输时效分析")
+    if include_return:
+        title_col, filter_col = st.columns([5, 1], vertical_alignment="center")
+        title_col.title("端到端国际物流时效分析")
+    else:
+        st.title("美国全链路运输时效分析")
     st.caption("美国六区 · 时效单位：天")
     required = {"排柜单号","目的仓国家","目的仓物流区域","始发港口","ATD日期","实际送仓时间"}
     if include_return:
@@ -200,7 +204,9 @@ def show_transit_time(data, region_fn, us_fn, include_return=False):
         for m in metrics[4:]:
             z[m] = z[m].where(z[m].ge(0))
 
-    with st.expander("筛选条件", expanded=False):
+    filters = (filter_col.popover("筛选条件", use_container_width=True)
+               if include_return else st.expander("筛选条件", expanded=False))
+    with filters:
         st.caption(f"六区业务记录 {len(z):,}；美国其他或未识别区域 {unknown:,}（不纳入六区合计）。")
         st.caption("统计说明：其他报表按实际节点计算；含还空版本使用已送仓且已还空样本，同日日期型还柜按0天计。瓶颈诊断独立按送仓季度统计。")
         scope = st.radio("起运港范围", ["已识别中国起运港","全部起运港（含未识别）"], horizontal=True)
@@ -218,14 +224,14 @@ def show_transit_time(data, region_fn, us_fn, include_return=False):
         if not months:
             st.info("当前范围无可统计日期，请检查台账或起运港识别范围。")
             return
-        a,b = st.columns(2)
+        a,b = (st, st) if include_return else st.columns(2)
         start = a.selectbox("开始月份",months,index=max(0,len(months)-12),key="transit_start_clean_v6")
         end = b.selectbox("结束月份",months,index=len(months)-1,key="transit_end_clean_v6")
         if start > end:
             st.warning("开始月份不得晚于结束月份。")
             return
         st.markdown("**高级筛选**")
-        filter_cols = st.columns(2)
+        filter_cols = [st, st] if include_return else st.columns(2)
         for i, f in enumerate(["始发港口","船公司","港后拖车行","实际送货仓"]):
             if f in z:
                 options = sorted(z[f].dropna().astype(str).unique())

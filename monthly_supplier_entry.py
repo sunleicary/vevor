@@ -98,7 +98,8 @@ def cached_business_rows(month, imported_at):
         return business_rows(conn, month, SHEETS)
 
 def show_monthly_supplier_entry(df, user):
-    st.title("港后供应商 KPI 考核｜全球原始数据核对")
+    title_col, filter_col = st.columns([5, 1], vertical_alignment="center")
+    title_col.title("港后供应商 KPI 考核｜全球原始数据核对")
     st.caption("原始文件由系统管理统一导入；本页面仅负责五项业务考核，送仓时效统计排除排柜单号为空的记录。")
     try:
         with connect() as conn:
@@ -110,7 +111,8 @@ def show_monthly_supplier_entry(df, user):
     if batches.empty:
         st.info("尚无已导入的全球 KPI 文件。")
         return
-    selected = st.selectbox("已导入考核月份", batches["month"].tolist(), key="kpi_global_saved_month")
+    filters = filter_col.popover("筛选条件", use_container_width=True)
+    selected = filters.selectbox("已导入考核月份", batches["month"].tolist(), key="kpi_global_saved_month")
     batch = batches[batches["month"].eq(selected)].iloc[0]
     st.caption(f"来源文件：{batch['source_file']}｜总记录数：{int(batch['row_count']):,}")
     raw = cached_business_rows(selected, str(batch["imported_at"]))
@@ -140,17 +142,13 @@ def show_monthly_supplier_entry(df, user):
         for column in ("_country", "_region", "_supplier"):
             raw[column] = pd.Series(dtype=str)
 
-    st.markdown("### 考核范围")
-    st.caption("先选择港后拖车供应商，再选择该供应商覆盖的美国区域。默认统计美国全区域。")
     suppliers = sorted(v for v in raw["_supplier"].unique() if v)
     supplier_options = ["全部供应商"] + suppliers
     if raw["_supplier"].eq("").any():
         supplier_options.append("未填写港后拖车行")
 
-    filter_supplier_col, filter_region_col = st.columns(2, gap="large")
-    with filter_supplier_col:
-        selected_supplier = st.selectbox(
-            "① 港后拖车供应商", supplier_options, key="kpi_global_supplier")
+    selected_supplier = filters.selectbox(
+        "港后拖车供应商", supplier_options, key="kpi_global_supplier")
     if selected_supplier == "未填写港后拖车行":
         supplier_raw = raw.loc[raw["_supplier"].eq("")].copy()
     elif selected_supplier == "全部供应商":
@@ -167,9 +165,8 @@ def show_monthly_supplier_entry(df, user):
     region_key = "kpi_global_us_region"
     if st.session_state.get(region_key) not in region_options:
         st.session_state[region_key] = "美国全区域"
-    with filter_region_col:
-        selected_region = st.selectbox(
-            "② 美国目的仓物流区域", region_options, key=region_key)
+    selected_region = filters.selectbox(
+        "美国目的仓物流区域", region_options, key=region_key)
     if selected_region == "美国全区域":
         visible_raw = supplier_raw
     elif selected_region == "未填写区域":

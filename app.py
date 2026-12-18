@@ -723,6 +723,9 @@ if page in ("🧠 智能运营中心｜LFD预警与催办", "🧠 智能运营�
     st.stop()
 if page == "运营总览" and module == "港后运营工作台-美国":
     workbench_actual = capacity_execution(DB, df.loc[df["目的仓国家"].map(is_us_country)])
+if page == "港后供应商KPI考核":
+    show_monthly_supplier_entry(df, user)
+    st.stop()
 # Shared sidebar filters for operational reports. Always use post-port supplier field.
 # The date range is inclusive; missing/invalid ETA is excluded only when a range is enabled.
 from contextlib import nullcontext
@@ -924,8 +927,6 @@ if page == "🧠 智能运营中心｜LFD预警与催办":
     show_intelligent_lfd(df)
 elif page == "🧠 智能运营中心｜AI异常费用审核":
     show_ai_fee_review(df)
-elif page == "港后供应商KPI考核":
-    show_monthly_supplier_entry(df, user)
 elif page == "全美港后供应商总览":
     if module == "港后运营工作台-非美国":
         import supplier_overview
