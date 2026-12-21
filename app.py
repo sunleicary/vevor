@@ -796,7 +796,7 @@ with (nullcontext() if (arrival_monitor or workbench_filter) else do_filter if d
         non_us_workbench = module.endswith("非美国")
         today_filter = date.today()
         eta_prefix = "gtms_non_us_workbench" if non_us_workbench else "gtms_us_workbench"
-        default_range = (today_filter.replace(day=1), (pd.Timestamp(today_filter) + pd.offsets.MonthEnd(0)).date())
+        default_range = ((today_filter.replace(day=1) - timedelta(days=1)).replace(day=1), (pd.Timestamp(today_filter) + pd.offsets.MonthEnd(0)).date())
         eta_enabled = True
         eta_range = default_range
     else:
@@ -825,7 +825,7 @@ if module in ("港后运营工作台-美国", "港后运营工作台-非美国")
         eta_label_col, eta_input_col = st.columns([1, 3], vertical_alignment="center")
         eta_label_col.markdown("**ETA日期区间**")
         eta_range = eta_input_col.date_input("ETA日期区间", value=default_range,
-                                  format="YYYY/MM/DD", key=eta_prefix+"_eta_month_v3_"+today_filter.strftime("%Y_%m"),
+                                  format="YYYY/MM/DD", key=eta_prefix+"_eta_month_v4_"+today_filter.strftime("%Y_%m"),
                                   label_visibility="collapsed")
 if module in ("港后运营工作台-美国", "港后运营工作台-非美国"):
     import operations_cockpit
